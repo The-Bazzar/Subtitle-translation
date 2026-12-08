@@ -74,17 +74,26 @@ class MfaPipelineTests(unittest.TestCase):
         prepared = copy.deepcopy(source)
         prepared.segments[0].words = [t.TranscriptWord("Hello.", 0, 1)]
         prepared.segments[0].word_timing = {"status": "available", "aligner": "mfa"}
-        order = []
+        order, configs = [], []
+        def finish(*args):
+            configs.append(args[4])
+            order.extend(["mfa", "scene_detection"])
+            return prepared, None, None
         with patch.object(t, "load_env", return_value={"TRANSLATE_PROVIDER": "fake"}), \
              patch.object(t, "translate_llm_from_env", return_value=FakeLLM()), \
              patch.object(t, "prepare_mfa_review", return_value=({}, self.root / "video.wav", None)), \
              patch.object(windowed_mfa, "load_text_checkpoint", return_value=(prepared, self.root / "text.json")), \
-             patch.object(windowed_mfa, "finish_timing", side_effect=lambda *a: order.extend(["mfa", "scene_detection"]) or (prepared, None, None)), \
+             patch.object(windowed_mfa, "finish_timing", side_effect=finish), \
              patch.object(t, "build_glossary") as glossary, \
              patch.object(bilingual_translation, "translate_events", side_effect=lambda *a, **k: order.append("translate") or False), \
              patch.object(t, "write_ass"), patch.object(t, "load_prompt", return_value="style"):
-            t.main([source.path, "--template", str(template)], stage_overrides={"MFA_ENABLED": "1", "PROOFREAD": "0", })
+            t.main([source.path, "--template", str(template)], stage_overrides={
+                "MFA_ENABLED": "1", "PROOFREAD": "0",
+                "FFMPEG_PATH_WIN": "custom-ffmpeg", "FFMPEG_PATH_LINUX": "custom-ffmpeg",
+            })
         self.assertEqual(order, ["translate", "mfa", "scene_detection"])
+        self.assertEqual(configs[0].get("FFMPEG_PATH_WIN"), "custom-ffmpeg")
+        self.assertEqual(configs[0].get("FFMPEG_PATH_LINUX"), "custom-ffmpeg")
         glossary.assert_not_called()
 
     def test_missing_mfa_runtime_is_not_a_silent_legacy_fallback(self):
