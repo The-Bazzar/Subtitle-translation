@@ -1182,6 +1182,8 @@ class SceneDetectionOptions:
     scene_threshold: float = 0.15
     min_scene_interval_frames: int = 2
     fps: float = 24.0
+    ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
 
 
 # --- Providers/env/prompts ----------------------------------------------------
@@ -1823,9 +1825,9 @@ def load_or_create_beautified(
 # --- Read-only scene detection -----------------------------------------------
 
 
-def get_frame_rate(video_path: str) -> float:
+def get_frame_rate(video_path: str, executable: str = "ffprobe") -> float:
     cmd = [
-        "ffprobe",
+        executable,
         "-v",
         "quiet",
         "-select_streams",
@@ -1857,12 +1859,13 @@ def get_scene_changes(
     video_path: str,
     threshold: float,
     min_interval_sec: float,
+    executable: str = "ffmpeg",
     ) -> list[float] | None:
     if not video_path or not os.path.isfile(video_path):
         return []
     log("INFO", f'Scene detection: threshold={threshold:.2f}')
     cmd = [
-        "ffmpeg",
+        executable,
         "-i",
         video_path,
         "-filter:v",
@@ -1936,11 +1939,12 @@ def detect_project_scenes(ctx, video_path, options, ):
     if not video_path or not os.path.isfile(video_path):
         return []
     stat = os.stat(video_path)
-    options.fps = get_frame_rate(video_path)
+    options.fps = get_frame_rate(video_path, options.ffprobe_path)
     identity = json_sha256({"video": os.path.abspath(video_path), "size": stat.st_size,
                             "mtime_ns": stat.st_mtime_ns, "threshold": options.scene_threshold,
                             "min_interval_frames": options.min_scene_interval_frames,
-                            "fps": options.fps})
+                            "fps": options.fps, "ffmpeg": options.ffmpeg_path,
+                            "ffprobe": options.ffprobe_path})
     try:
         cached = read_json_object(ctx.scenes_json)
         if cached.get("scene_input_key") == identity and os.path.isfile(ctx.scenechange_txt):
@@ -1950,7 +1954,8 @@ def detect_project_scenes(ctx, video_path, options, ):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     changes = get_scene_changes(video_path, options.scene_threshold,
-                                options.min_scene_interval_frames / options.fps, )
+                                options.min_scene_interval_frames / options.fps,
+                                executable=options.ffmpeg_path)
     if changes is None:
         log("WARNING", "Scene detection failed; sidecars were not updated")
         return []
@@ -4579,9 +4584,18 @@ def _run_translate_command(args, env, script_dir, admission_guard):
             log("ERROR", f'Error: unsupported EMBEDDING_STORE={embedding_config.store}; only chroma is available.')
             sys.exit(1)
 
+    from subtitle_translation.config import ProjectConfig
+    from subtitle_translation.stages import _ffprobe_path
+
+    scene_config = ProjectConfig(Path(script_dir), env)
+    ffmpeg_path = scene_config.resolve_tool(
+        "FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg"
+    ) or "ffmpeg"
     scene_options = SceneDetectionOptions(
         scene_threshold=args.scene_threshold,
         min_scene_interval_frames=args.min_scene_interval_frames,
+        ffmpeg_path=ffmpeg_path,
+        ffprobe_path=_ffprobe_path(ffmpeg_path),
     )
     knowledge_done = args.mfa and not args.only_scenes and not args.only_glossary
     text_checkpoint = ctx.beautified_json

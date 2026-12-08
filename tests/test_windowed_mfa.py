@@ -397,6 +397,16 @@ class WindowedMfaTests(unittest.TestCase):
                 t.main(["missing.json", flag, *value])
             self.assertEqual(caught.exception.code, 2)
 
+    def test_scene_detection_uses_configured_ffmpeg_and_ffprobe_paths(self):
+        video = self.root / "video.mkv"
+        video.write_bytes(b"synthetic video")
+        options = t.SceneDetectionOptions(ffmpeg_path="custom-ffmpeg", ffprobe_path="custom-ffprobe")
+        with patch.object(t, "get_frame_rate", return_value=24) as fps, \
+             patch.object(t, "get_scene_changes", return_value=[1.1]) as detect:
+            t.detect_project_scenes(self.ctx, str(video), options)
+        fps.assert_called_once_with(str(video), "custom-ffprobe")
+        detect.assert_called_once_with(str(video), 0.15, 2 / 24, executable="custom-ffmpeg")
+
     def test_scene_detection_failure_does_not_write_empty_cache(self):
         video = self.root / "video.mkv"
         video.write_bytes(b"synthetic video")

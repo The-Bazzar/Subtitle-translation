@@ -87,7 +87,7 @@ pipeline 固定 download -> prepare-video -> whisper -> translate；默认内部
 - download 保留 `<base>.original.<ext>`，并保存封面、`.info.json`、`.description`、`.tags.txt`。
 - prepare 生成编辑用 `<base>.mkv`；保持 CPU decode，优先 NVENC，失败时按现有策略回退 CPU 编码。
 - whisper 输出原始 JSON，兼容 ASR 词轴路径使用 segments[].words[]；MFA_ENABLED=1 时不依赖 ASR 原生词轴。
-- 场景检测只读取视频，输出 .scenes.json/.scenechange.txt，不修改字幕句段、词或事件时间。.beautified.json 保留工作文件名兼容；时间源仅为原始 ASR 或后置 MFA。
+- 场景检测只读取视频，输出 .scenes.json/.scenechange.txt，不修改字幕句段、词或事件时间；ffmpeg 使用项目配置解析，ffprobe 优先取同目录工具。.beautified.json 保留工作文件名兼容；时间源仅为原始 ASR 或后置 MFA。
 - glossary 位于翻译之前；存在非空 `glossary.md` 时普通 pipeline 复用，`--only-glossary` 默认重建，GLOSSARY_REUSE=1 时复用。生成失败写入的 metadata-only fallback 带 marker，不作为有效缓存，下次运行继续重试；marker 不进入翻译 prompt。网页证据另存 `.web_evidence.json`。显式 `--only-glossary` 还生成 `<base>.source_review.json` 指针及 `.asr_work/source_review/` 下的不可变术语/采用稿快照；原文审阅使用既有 glossary Provider，最多 8 项/批、120 秒/次、最多重试一次，失败逐项保留实际原文。该采用稿暂存但不覆盖 WhisperX JSON/词轴。默认 ASR 词轴路径只整理术语，不将未对齐的编辑稿套入旧轴；MFA 模式才在翻译前采用 source_review。
 - 默认和 MFA 模式均由 translate 分两次请求：先整句翻译，再用外置 `split_prompt.md` 断句；所有句段均参与，不提供边界/数学任务。SPLIT_ENABLED=0 保留整句；旧分段参数全部移除。
 - translation 与 split 各有代码级响应协议；split 的风格来自外置 `split_prompt.md`，包内 example 与 `SPLIT_PROMPT_FALLBACK` 保持一致。本地才生成 ID/源文范围并对轴。不检验目标片段拼接与整句译文逐字符相等，空格/标点差异不再取消分割。源文不可定位或片段结构无效但整句译文有效时回退整句，原因仅日志，不写 split_reason/detail；回退事件不缓存分割身份，下次继续重试。完全缺少实际整句译文仍有界重试/失败，不导出空字幕。
