@@ -2348,6 +2348,15 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertEqual(proofread.api_key, "b-key")
         self.assertEqual(glossary.api_key, "b-key")
 
+    def test_same_provider_inherits_the_env_key_when_the_base_key_is_missing(self):
+        providers = {"a": {"env_key": "A"}}
+        base = t.LLMConfig("a")
+        with patch.object(t, "load_providers", return_value=providers):
+            proofread = t.proofread_llm_from_env({"A": "a-key"}, base, 20)
+            glossary = t.glossary_llm_from_env({"A": "a-key"}, base, batch_size=20)
+        self.assertEqual(proofread.api_key, "a-key")
+        self.assertEqual(glossary.api_key, "a-key")
+
     def test_translate_llm_uses_the_env_key_without_reloading_dotenv(self):
         with patch.object(t, "load_providers", return_value={"fake": {"env_key": "FAKE_KEY"}}):
             llm = t.translate_llm_from_env({"TRANSLATE_PROVIDER": "fake", "FAKE_KEY": "secret"}, 20)
