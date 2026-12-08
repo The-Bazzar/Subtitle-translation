@@ -1,3 +1,5 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,15 @@ class AtomicWriteTests(unittest.TestCase):
                     atomic_write_text(path, "new\n")
             self.assertEqual(path.read_text(encoding="utf-8"), "old\n")
             self.assertEqual([item.name for item in Path(directory).iterdir()], ["artifact.txt"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX file mode check")
+    def test_atomic_write_preserves_existing_file_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "artifact.txt"
+            path.write_text("old\n", encoding="utf-8")
+            path.chmod(0o640)
+            atomic_write_text(path, "new\n")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
 
     def test_failed_replace_does_not_create_new_json_target(self):
         with tempfile.TemporaryDirectory() as directory:
