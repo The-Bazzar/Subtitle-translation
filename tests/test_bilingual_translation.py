@@ -78,6 +78,16 @@ class BilingualTranslationTests(unittest.TestCase):
         self.assertEqual(set(split_payload["items"][0]), {"id", "source", "translation"})
         self.assertNotIn("FULL GLOSSARY", split_prompt)
 
+    def test_empty_cached_target_is_resplit_instead_of_reused(self):
+        with self.reply(self.good):
+            self.run_translation()
+        self.segment.split_events[0].zh = ""
+        self.calls.clear()
+        with self.reply(self.good):
+            self.run_translation()
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(all(event.zh for event in self.segment.split_events))
+
     def test_target_join_variations_do_not_collapse_events(self):
         with self.reply(self.good):
             self.run_translation()
