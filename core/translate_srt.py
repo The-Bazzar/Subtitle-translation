@@ -37,7 +37,7 @@ from openai import OpenAI
 from tavily import TavilyClient
 
 from subtitle_translation.chapters import original_chapter_media, read_original_chapters, translated_chapters
-from subtitle_translation.artifacts import atomic_write_json, file_sha256, json_sha256, read_json_object
+from subtitle_translation.artifacts import atomic_write_json, atomic_write_text, file_sha256, json_sha256, read_json_object
 from subtitle_translation import source_review
 from subtitle_translation.project_logging import log, logged_stage, project_run, validate_log_level
 
@@ -2143,9 +2143,7 @@ def write_glossary_file(ctx: TranscriptContext, glossary: str) -> str:
     clean_glossary = glossary.strip()
     if not clean_glossary:
         return ""
-    with open(ctx.glossary, "w", encoding="utf-8") as f:
-        f.write(clean_glossary)
-        f.write("\n")
+    atomic_write_text(ctx.glossary, clean_glossary + "\n")
     return clean_glossary
 
 
