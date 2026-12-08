@@ -1915,12 +1915,8 @@ def write_scene_change_sidecars(
             for idx, time in enumerate(scene_changes, 1)
         ],
     }
-    with open(ctx.scenes_json, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    with open(ctx.scenechange_txt, "w", encoding="utf-8") as f:
-        for time in scene_changes:
-            f.write(f"{float(time):.6f}\n")
+    atomic_write_json(ctx.scenes_json, payload)
+    atomic_write_text(ctx.scenechange_txt, "".join(f"{float(time):.6f}\n" for time in scene_changes))
 
 
 @logged_stage("scene_detection")
