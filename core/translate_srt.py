@@ -1913,8 +1913,10 @@ def write_scene_change_sidecars(
             for idx, time in enumerate(scene_changes, 1)
         ],
     }
-    atomic_write_json(ctx.scenes_json, payload)
+    # The JSON is the cache gate; write the plain time list first so a failure
+    # cannot leave a new JSON identity next to a stale scenechange.txt.
     atomic_write_text(ctx.scenechange_txt, "".join(f"{float(time):.6f}\n" for time in scene_changes))
+    atomic_write_json(ctx.scenes_json, payload)
 
 
 @logged_stage("scene_detection")
