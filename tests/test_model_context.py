@@ -30,6 +30,15 @@ class ModelContextTests(unittest.TestCase):
         atomic_write_json(path, {"fixture": config, "other": {"default_model": "unrelated"}})
         return path, t.LLMConfig("fixture", model=model, api_key="secret-fixture-key")
 
+    def test_model_identity_does_not_contain_the_api_key(self):
+        providers = {"fixture": {"env_key": "FIXTURE_KEY", "default_model": "model"}}
+        with patch.object(t, "load_providers", return_value=providers):
+            identity = t.source_first_model_identity(
+                t.LLMConfig("fixture", api_key="secret-fixture-key")
+            )
+        self.assertNotIn("secret-fixture-key", repr(identity))
+        self.assertEqual(identity["model"], "model")
+
     def test_public_window_is_saved_only_after_success_and_reused(self):
         cfg = {"url": "https://gateway.invalid/v1", "default_model": "unused",
                "model_info": [{"id": "mirror/model", "note": "keep this"}]}
