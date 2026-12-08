@@ -2338,6 +2338,16 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertIsNone(fields.get_target({"target": "legacy"}))
 
 
+    def test_proofread_and_glossary_use_env_keys_for_other_providers(self):
+        providers = {"a": {"env_key": "A"}, "b": {"env_key": "B"}}
+        base = t.LLMConfig("a", api_key="a-key")
+        env = {"PROOFREAD_PROVIDER": "b", "GLOSSARY_PROVIDER": "b", "B": "b-key"}
+        with patch.object(t, "load_providers", return_value=providers):
+            proofread = t.proofread_llm_from_env(env, base, 20)
+            glossary = t.glossary_llm_from_env(env, base, batch_size=20)
+        self.assertEqual(proofread.api_key, "b-key")
+        self.assertEqual(glossary.api_key, "b-key")
+
     def test_translate_llm_uses_the_env_key_without_reloading_dotenv(self):
         with patch.object(t, "load_providers", return_value={"fake": {"env_key": "FAKE_KEY"}}):
             llm = t.translate_llm_from_env({"TRANSLATE_PROVIDER": "fake", "FAKE_KEY": "secret"}, 20)
