@@ -204,6 +204,79 @@ def log_events(segment, ctx, whole, events, status, prefix, *, cached=False, war
                    f" {ctx.target_lang_code}={json.dumps(subtitle.zh, ensure_ascii=False)}")
 
 
+def _split_translated_events(transcript, ctx, llm, split_system, budget, *, checkpoint=None, admission_guard=None):
+    """Run only the split phase; no glossary/RAG and no conversation history."""
+    import translate_srt as t
+
+    split_plans = {}
+    split_results = {}
+    changed = False
+
+    def prepare_split(batch):
+        if admission_guard:
+            admission_guard()
+        pending = []
+        for segment in batch:
+            if not segment.translation:
+                continue
+            key = _identity(
+                SPLIT_VERSION, segment, split_system, llm, ctx, transcript,
+                translation=segment.translation,
+            )
+            if (segment.event_plan_key == key and segment.split_status != "fallback"
+                    and t.source_events_are_valid(segment)
+                    and t.has_subtitle_text(segment.split_events)):
+                status = "split" if len(segment.split_events) > 1 else "unsplit"
+                log_events(segment, ctx, segment.translation, segment.split_events, status, "Split cache:", cached=True)
+                continue
+            split_plans[segment.index] = (segment, key)
+            pending.append(t.LLMBatchItem(segment.index, {"source": segment.text, "translation": segment.translation}))
+        return pending
+
+    def validate_split(item_id, row):
+        segment, key = split_plans[item_id]
+        events = split_row_events(row, segment, ctx, key)
+        split_results[item_id] = events
+        return events
+
+    def split_events_detail(data):
+        return "events=[" + ",".join(f"#{i}:{len(split_results.get(i, ()))}" for i in data["accepted"]) + "]"
+
+    split_round_log = _round_logger("Split", ctx, extra=split_events_detail)
+
+    for start in range(0, len(transcript.segments), budget):
+        pending = prepare_split(transcript.segments[start:start + budget])
+        if not pending:
+            continue
+        split_session = t.ChatSession(llm, split_system, temperature=SPLIT_TEMPERATURE)
+        accepted, errors = t.source_first_batch(
+            llm, split_system, pending, validate_split, admission_guard,
+            round_log=split_round_log, session=split_session, attempts=SPLIT_ATTEMPTS, retry_delay=0.0,
+        )
+        for item_id, events in accepted.items():
+            segment, key = split_plans[item_id]
+            segment.split_events = events
+            segment.event_plan_key = key
+            segment.split_status = "ok" if len(events) > 1 else "unsplit"
+            segment.split_reason = segment.split_reason_detail = ""
+            segment.proofread_key = ""
+            changed = True
+            log_events(segment, ctx, segment.translation, events, "split" if len(events) > 1 else "unsplit", "Split:")
+        for item_id, error in errors.items():
+            segment, key = split_plans[item_id]
+            segment.split_events = [whole_event(segment, segment.translation, key)]
+            segment.event_plan_key = ""
+            segment.split_status = "fallback"
+            segment.split_reason = segment.split_reason_detail = ""
+            segment.proofread_key = ""
+            changed = True
+            log_events(segment, ctx, segment.translation, segment.split_events, "whole_fallback", "Split:", warning=error)
+        if checkpoint:
+            checkpoint()
+
+    return changed
+
+
 @logged_stage("translate")
 def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, split_enabled=True,
                      checkpoint=None, admission_guard=None):
@@ -303,69 +376,8 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
     # Phase 2: split only; no glossary/RAG and no conversation history.
     split_style = t.render_prompt_template(t.load_prompt("split_prompt", SPLIT_PROMPT_FALLBACK), ctx)
     split_system = _batch_prompt(split_style, SPLIT_PROTOCOL, ctx)
-    split_plans = {}
-    split_results = {}
-
-    def prepare_split(batch):
-        if admission_guard:
-            admission_guard()
-        pending = []
-        for segment in batch:
-            if not segment.translation:
-                continue
-            key = _identity(
-                SPLIT_VERSION, segment, split_system, llm, ctx, transcript,
-                translation=segment.translation,
-            )
-            if (segment.event_plan_key == key and segment.split_status != "fallback"
-                    and t.source_events_are_valid(segment)
-                    and t.has_subtitle_text(segment.split_events)):
-                status = "split" if len(segment.split_events) > 1 else "unsplit"
-                log_events(segment, ctx, segment.translation, segment.split_events, status, "Split cache:", cached=True)
-                continue
-            split_plans[segment.index] = (segment, key)
-            pending.append(t.LLMBatchItem(segment.index, {"source": segment.text, "translation": segment.translation}))
-        return pending
-
-    def validate_split(item_id, row):
-        segment, key = split_plans[item_id]
-        events = split_row_events(row, segment, ctx, key)
-        split_results[item_id] = events
-        return events
-
-    def split_events_detail(data):
-        return "events=[" + ",".join(f"#{i}:{len(split_results.get(i, ()))}" for i in data["accepted"]) + "]"
-
-    split_round_log = _round_logger("Split", ctx, extra=split_events_detail)
-
-    for start in range(0, len(transcript.segments), budget):
-        pending = prepare_split(transcript.segments[start:start + budget])
-        if not pending:
-            continue
-        split_session = t.ChatSession(llm, split_system, temperature=SPLIT_TEMPERATURE)
-        accepted, errors = t.source_first_batch(
-            llm, split_system, pending, validate_split, admission_guard,
-            round_log=split_round_log, session=split_session, attempts=SPLIT_ATTEMPTS, retry_delay=0.0,
-        )
-        for item_id, events in accepted.items():
-            segment, key = split_plans[item_id]
-            segment.split_events = events
-            segment.event_plan_key = key
-            segment.split_status = "ok" if len(events) > 1 else "unsplit"
-            segment.split_reason = segment.split_reason_detail = ""
-            segment.proofread_key = ""
-            changed = True
-            log_events(segment, ctx, segment.translation, events, "split" if len(events) > 1 else "unsplit", "Split:")
-        for item_id, error in errors.items():
-            segment, key = split_plans[item_id]
-            segment.split_events = [whole_event(segment, segment.translation, key)]
-            segment.event_plan_key = ""
-            segment.split_status = "fallback"
-            segment.split_reason = segment.split_reason_detail = ""
-            segment.proofread_key = ""
-            changed = True
-            log_events(segment, ctx, segment.translation, segment.split_events, "whole_fallback", "Split:", warning=error)
-        if checkpoint:
-            checkpoint()
-
-    return changed
+    split_changed = _split_translated_events(
+        transcript, ctx, llm, split_system, budget,
+        checkpoint=checkpoint, admission_guard=admission_guard,
+    )
+    return changed or split_changed
