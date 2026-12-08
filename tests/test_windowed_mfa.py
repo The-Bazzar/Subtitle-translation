@@ -397,6 +397,19 @@ class WindowedMfaTests(unittest.TestCase):
                 t.main(["missing.json", flag, *value])
             self.assertEqual(caught.exception.code, 2)
 
+    def test_scene_sidecar_cache_recomputes_when_text_disagrees(self):
+        video = self.root / "video.mkv"
+        video.write_bytes(b"synthetic video")
+        with patch.object(t, "get_frame_rate", return_value=24), \
+             patch.object(t, "get_scene_changes", return_value=[1.25]):
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), t.SceneDetectionOptions()), [1.25])
+        Path(self.ctx.scenechange_txt).write_text("9.000000\n", encoding="utf-8")
+        with patch.object(t, "get_frame_rate", return_value=24), \
+             patch.object(t, "get_scene_changes", return_value=[2.5]) as detect:
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), t.SceneDetectionOptions()), [2.5])
+        detect.assert_called_once()
+        self.assertEqual(Path(self.ctx.scenechange_txt).read_text(encoding="utf-8"), "2.500000\n")
+
     def test_scene_settings_refresh_sidecars_without_modifying_subtitle_cache(self):
         def fresh():
             return t.Transcript(self.ctx.input_json, "en", [t.TranscriptSegment(1, 1, 1.4, "Hello.",
