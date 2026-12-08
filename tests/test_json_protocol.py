@@ -819,6 +819,36 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertIn("## 视频元信息", glossary)
         self.assertIn("Fallback Title", glossary)
 
+    def test_glossary_fallback_is_not_reused_as_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            json_path = os.path.join(tmp, "video.beautified.json")
+            open(json_path, "w", encoding="utf-8").close()
+            ctx = t.TranscriptContext.from_json(json_path, "", "en", "zh")
+            with open(ctx.info_json, "w", encoding="utf-8") as f:
+                json.dump({"title": "Fallback Title"}, f)
+            transcript = t.Transcript(
+                path=json_path,
+                language="en",
+                segments=[t.TranscriptSegment(1, 0.0, 1.0, "source topic")],
+            )
+            fallback = t.write_glossary_generation_fallback(ctx)
+            self.assertIn(t.GLOSSARY_FALLBACK_MARKER, fallback)
+            self.assertNotIn(t.GLOSSARY_FALLBACK_MARKER, t.load_glossary(ctx.glossary))
+            self.assertIn("Fallback Title", t.load_glossary(ctx.glossary))
+
+            calls = []
+            def fake_json_once(*args, **kwargs):
+                calls.append(kwargs)
+                return {"markdown": "# 术语知识库\n\n## 核心术语\n- new"}
+
+            llm = SimpleNamespace(provider="fake", model_name=lambda: "fake")
+            with patch.object(t, "llm_json_once", side_effect=fake_json_once):
+                glossary = t.build_glossary(transcript, ctx, llm, t.GlossaryBuildOptions())
+
+        self.assertEqual(len(calls), 1)
+        self.assertIn("## 核心术语", glossary)
+        self.assertNotIn(t.GLOSSARY_FALLBACK_MARKER, glossary)
+
     def test_build_glossary_request_fields_prunes_empty_metadata_but_keeps_domain_preferences(self):
         with tempfile.TemporaryDirectory() as tmp:
             json_path = os.path.join(tmp, "video.beautified.json")

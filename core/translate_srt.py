@@ -1966,11 +1966,17 @@ def load_description(desc_path: str) -> str:
         return ""
 
 
+GLOSSARY_FALLBACK_MARKER = "<!-- subtitle-translation: glossary fallback -->"
+
+
 def load_glossary(glossary_path: str) -> str:
     if not glossary_path or not os.path.isfile(glossary_path):
         return ""
     try:
-        content = _read_text_file(glossary_path).strip()
+        content = "\n".join(
+            line for line in _read_text_file(glossary_path).splitlines()
+            if not line.startswith(GLOSSARY_FALLBACK_MARKER)
+        ).strip()
     except OSError:
         return ""
     if not content:
@@ -3098,7 +3104,10 @@ def build_glossary_with_tools(
 
 
 def write_glossary_generation_fallback(ctx: TranscriptContext) -> str:
-    glossary = write_glossary_file(ctx, ensure_local_metadata_in_glossary("", ctx))
+    metadata = ensure_local_metadata_in_glossary("", ctx)
+    if not metadata:
+        return ""
+    glossary = write_glossary_file(ctx, f"{GLOSSARY_FALLBACK_MARKER}\n{metadata}")
     if glossary:
         log("INFO", f'Glossary fallback: {ctx.glossary}')
     return glossary
@@ -3156,8 +3165,10 @@ def build_glossary(
 ) -> str:
     options = options or GlossaryBuildOptions()
     metadata_fields = read_video_metadata_fields(ctx)
-    if not options.force and os.path.isfile(ctx.glossary) and os.path.getsize(ctx.glossary) > 0:
-        glossary = write_glossary_file(ctx, ensure_local_metadata_in_glossary(_read_text_file(ctx.glossary), ctx))
+    cached_glossary = _read_text_file(ctx.glossary) if os.path.isfile(ctx.glossary) else ""
+    if (not options.force and cached_glossary.strip()
+            and not cached_glossary.lstrip().startswith(GLOSSARY_FALLBACK_MARKER)):
+        glossary = write_glossary_file(ctx, ensure_local_metadata_in_glossary(cached_glossary, ctx))
         if options.tavily_key and int(options.tavily_max_queries or 0) > 0 and not load_web_evidence_sidecar(ctx.web_evidence_json).has_records():
             sidecar = build_tavily_search_evidence(transcript, ctx, llm, metadata_fields, options)
             write_web_evidence_sidecar(ctx, sidecar)
