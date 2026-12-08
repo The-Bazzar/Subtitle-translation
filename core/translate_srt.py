@@ -1853,7 +1853,7 @@ def get_scene_changes(
     video_path: str,
     threshold: float,
     min_interval_sec: float,
-    ) -> list[float]:
+    ) -> list[float] | None:
     if not video_path or not os.path.isfile(video_path):
         return []
     log("INFO", f'Scene detection: threshold={threshold:.2f}')
@@ -1870,7 +1870,7 @@ def get_scene_changes(
     try:
         result = subprocess.run(cmd, capture_output=True, timeout=900)
     except (subprocess.TimeoutExpired, FileNotFoundError):
-        return []
+        return None
 
     times = []
     for line in subprocess_text(result.stderr).splitlines():
@@ -1940,6 +1940,9 @@ def detect_project_scenes(ctx, video_path, options, ):
     options.fps = get_frame_rate(video_path)
     changes = get_scene_changes(video_path, options.scene_threshold,
                                 options.min_scene_interval_frames / options.fps, )
+    if changes is None:
+        log("WARNING", "Scene detection failed; sidecars were not updated")
+        return []
     write_scene_change_sidecars(ctx, video_path, options, changes, scene_input_key=identity)
     return changes
 
