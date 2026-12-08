@@ -52,22 +52,24 @@ MFA_ENABLED=0 时保留兼容路径：
 
 ```text
 download original -> prepare edit video -> WhisperX JSON
-  -> scene detection -> glossary -> joint bilingual translation
+  -> scene detection -> glossary -> whole-sentence translation
+  -> external split_prompt subtitle split
   -> ASR word-time projection -> optional target proofread -> ASS -> optional burn
 ```
 
 模板默认 MFA_ENABLED=1：
 
 ```text
-WhisperX JSON -> glossary/source_review -> joint bilingual translation
+WhisperX JSON -> glossary/source_review -> whole-sentence translation
+  -> external split_prompt subtitle split
   -> source-window corpus MFA -> scene detection -> optional target proofread
   -> ASS -> optional burn
 ```
 
 - glossary 是唯一自动源文编辑阶段，保留语义、否定、数量、实体和玩梗；不确定则保留实际候选。
 - source_review 不为了流畅度重写句式。英文采用稿会校验局部词改及词序；超出范围的条目重试后仍不合格则用原文。
-- translate 同一次响应返回整句译文和成对源/目标字幕片段，按完整上下文语义断句。
-  不独立调用 split，不要求 LLM 计算字符位置、事件 ID、时间或严格拼接等式。
+- translate 分两次请求：先整句翻译，再用外置 `split_prompt.md` 断句。
+  split 只接收 id、源文和整句译文，不加载 glossary/RAG；不要求 LLM 计算字符位置、事件 ID、时间或严格拼接等式。
 - 本地只读定位源片段，生成稳定事件 ID/范围。没有有效片段但整句译文有效时保留整句双语内容；
   完全缺少实际译文时有界重试，不能导出空字幕。
 - PROOFREAD 控制翻译流程中的纯译文校对，不修改源文、事件 ID/数量或时间；失败保留已有译文。
@@ -78,13 +80,13 @@ WhisperX JSON -> glossary/source_review -> joint bilingual translation
 
 SRT 是检查输出，不是输入缓存。原始识别 JSON 不被修订稿覆盖。
 主翻译按 2.0.2 的调用方式共享同项目会话：跨批保留已发送请求和译文，温度 0.3，最多三次尝试。
-联合翻译/断句默认每批 20 个完整句段（TRANSLATE_BATCH_SIZE），降低单轮响应负担；校对批量未指定时仍取其一半，默认 10。已有 .env 的显式批量不自动更改。
+整句翻译和 split 默认每批 20 个完整句段（TRANSLATE_BATCH_SIZE）；split 使用较小温度 0.1，失败回退整句且不缓存分割身份。校对批量未指定时仍取其一半，默认 10。已有 .env 的显式批量不自动更改。
 所有文本 LLM 阶段按模型窗口预算，在约 80% 时压缩可移除的历史。翻译保留近期原译对；其他阶段按完整对话轮次裁剪，保留完整术语库、当前请求和工具结果链，不额外调用摘要模型。接口不提供窗口时有日志提示并使用回退预算；特殊部署可在 providers.json 的 model_info 列表中覆盖。单次正文已经过大时不会静默截断。详见[上下文预算](docs/superpowers/specs/2026-11-19-translation-context.md)。
-RAG 按批检索并使用 EMBEDDING_TOP_K，完整 glossary 常驻 system；user 项恢复为 id、源文及 retrieved_context，只在响应中新增双语 split_events。
+RAG 按批检索并使用 EMBEDDING_TOP_K，完整 glossary 常驻翻译 system；翻译 user 项为 id、源文及 retrieved_context，split 请求只含 id、源文和整句译文。
 每批按检索、LLM 请求、保存检查点的顺序执行，不预取全部批次；MFA 路径的 glossary 也保留原有 embedding/RAG 输入。
 纯译文校对共享独立的项目内会话，温度 0.2，按 event 数量组织完整句批次；逐 event 检索，最多三次尝试，超限先缩小批次，再尝试去除动态 RAG。
 响应保留 2.0.2 的 ISO 语言键规范化及 EN/ZH/SRC/TGT 标签清理，仅清理目标文本，不修改冻结的源文片段。
-详见 [翻译与校对会话契约](docs/superpowers/specs/2026-11-15-translation-session-compatibility.md)。
+详见 [两阶段翻译协议](docs/superpowers/specs/2026-12-08-two-stage-translation.md) 与 [翻译与校对会话契约](docs/superpowers/specs/2026-11-15-translation-session-compatibility.md)。
 ASS/SRT 序列化按各自精度取整并正确进位，不改变内部词轴。
 
 窗口先读 providers.json 的 model_info；缺失才匿名查询 OpenRouter 公开 `/api/v1/models?output_modalities=all`，不查询各 provider 的 /models。目录仅比较去掉 vendor 前缀后的精确 model_id；同名条目的窗口若不一致则不采用。目录值是标称窗口，不代表实际部署限制。未命中时仅以 32768 tokens 规划。不向公开目录发送项目内容、模型查询参数或 provider 密钥。实际模型请求成功且查到窗口后，程序会按实际请求 ID 保存到本地 providers.json 的对应 provider/model_info，后续运行直接读取。不扫描 .env 或 default_model 的配置清单；未调用的模型和直接复用阶段缓存不会新增条目。失败和估算值不写回；删除自动条目或它的 context_length 后，下次运行可重新查询。

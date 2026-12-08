@@ -4671,6 +4671,7 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         if admission_guard:
             admission_guard()
         from subtitle_translation.bilingual_translation import translate_events
+        # Two sequential LLM stages: whole-sentence translation, then split; timing is local.
         changed = translate_events(
             transcript, ctx, llm, system_prompt, retriever,
             split_enabled=not args.no_split,

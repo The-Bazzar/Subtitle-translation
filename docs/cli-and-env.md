@@ -41,7 +41,7 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 |---|---|---|
 | MFA_ENABLED | 模板 1 | 默认常开翻译后窗口化 MFA，需要已准备的工具环境；0 为 ASR 词轴兼容模式 |
 | PROOFREAD | 模板 0 | 翻译流程中的纯译文校对；不控制显式 proofread 命令；既有配置不覆盖 |
-| SPLIT_ENABLED | 1 | 翻译同回合语义分段，0 保留整句 |
+| SPLIT_ENABLED | 1 | 整句翻译后独立 split 请求语义分段，0 保留整句 |
 | TRANSLATE_BATCH_SIZE | 20 | 每次请求完整句段数；已有显式配置不覆盖 |
 | PROOFREAD_BATCH_SIZE | TRANSLATE_BATCH_SIZE 的一半，至少 1 | 按 event 数量预算组织完整句；单句不拆开，允许超预算 |
 | SCENE_THRESHOLD | 0.15 | 场景检测阈值 |

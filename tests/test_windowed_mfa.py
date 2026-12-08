@@ -43,7 +43,25 @@ class WindowedMfaTests(unittest.TestCase):
 
     def reply(self, responder):
         def ask(session, content, validator=None, **kwargs):
-            answer = json.dumps(responder(json.loads(content)))
+            payload = json.loads(content)
+            if "SUBTITLE SPLIT" in session.system_prompt:
+                source_payload = {"items": [
+                    {"id": item["id"], "en": item["source"], "zh": item["translation"]}
+                    for item in payload["items"]
+                ]}
+                result = responder(source_payload)
+                rows = []
+                for item in result["items"]:
+                    events = item.get("split_events")
+                    if isinstance(events, list) and events:
+                        rows.append({"id": item["id"], "source_parts": [event["en"] for event in events],
+                                     "target_parts": [event["zh"] for event in events]})
+                    else:
+                        rows.append(item)
+                payload = {"items": rows}
+            else:
+                payload = responder(payload)
+            answer = json.dumps(payload)
             return answer, validator(answer)
         return patch.object(t.ChatSession, "ask_validated", autospec=True, side_effect=ask)
 

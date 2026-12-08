@@ -24,21 +24,27 @@ class TranslateRerunTests(unittest.TestCase):
         segment = t.TranscriptSegment(1, 0, 4, "Hello, nice day!", words=[
             t.TranscriptWord("Hello,", 0, .8), t.TranscriptWord("nice", 1, 2), t.TranscriptWord("day!", 2.5, 4)])
         t.save_transcript(t.Transcript(str(self.source), "en", [segment]), str(self.source))
-        self.counts = {"translate": 0, "proofread": 0}
+        self.counts = {"translate": 0, "split": 0, "proofread": 0}
         self.env = {"TRANSLATE_PROVIDER": "fake", "MFA_ENABLED": "0", "PROOFREAD": "1",
                     "PIPELINE_SKIP_SCENE_DETECTION": "1", "PIPELINE_SKIP_KNOWLEDGE": "1", "FORCE_REBUILD": "0"}
 
     def ask(self, session, content, validator=None, **kwargs):
         items = json.loads(content)["items"]
         proofread = "TARGET-ONLY PROOFREADING" in session.system_prompt
-        stage = "proofread" if proofread else "translate"
+        split = "SUBTITLE SPLIT" in session.system_prompt
+        stage = "proofread" if proofread else "split" if split else "translate"
         self.counts[stage] += 1
         label = f"{stage} {self.counts[stage]}"
         rows = []
         for item in items:
-            events = ([{"id": e["id"], "zh": label + " part"} for e in item["split_events"]] if proofread
-                      else [{"en": "Hello,", "zh": label + " first"}, {"en": "nice day!", "zh": label + " second"}])
-            rows.append({"id": item["id"], "zh": label, "split_events": events})
+            if proofread:
+                rows.append({"id": item["id"], "zh": label, "split_events": [
+                    {"id": event["id"], "zh": label + " part"} for event in item["split_events"]]})
+            elif split:
+                rows.append({"id": item["id"], "source_parts": ["Hello,", "nice day!"],
+                             "target_parts": [label + " first", label + " second"]})
+            else:
+                rows.append({"id": item["id"], "zh": label})
         answer = json.dumps({"items": rows})
         return answer, validator(answer)
 
@@ -56,7 +62,7 @@ class TranslateRerunTests(unittest.TestCase):
              patch("sys.stdout", io.StringIO()), patch.object(t, "load_transcript", wraps=t.load_transcript) as load:
             for _ in range(2):
                 self.assertEqual(cli.main(["translate", str(self.source), "--template", str(self.template)]), 0)
-        self.assertEqual(self.counts, {"translate": 2, "proofread": 2})
+        self.assertEqual(self.counts, {"translate": 2, "split": 2, "proofread": 2})
         self.assertTrue(all(Path(call.args[0]).resolve() == self.source for call in load.call_args_list))
         saved = t.load_transcript(str(self.root / "video.beautified.json"))
         self.assertEqual(saved.segments[0].translation, "proofread 2")
@@ -87,7 +93,7 @@ class TranslateRerunTests(unittest.TestCase):
              patch.object(windowed_mfa, "finish_timing", side_effect=timed):
             for _ in range(2):
                 self.assertEqual(cli.main(["translate", str(self.source), "--template", str(self.template)]), 0)
-        self.assertEqual(self.counts, {"translate": 2, "proofread": 2})
+        self.assertEqual(self.counts, {"translate": 2, "split": 2, "proofread": 2})
         self.assertTrue(all(call.args[3] for call in checkpoint.call_args_list))
         self.assertTrue(all(not call.args[4].force for call in prepare.call_args_list))
 
@@ -111,6 +117,6 @@ class TranslateRerunTests(unittest.TestCase):
         env, translator, proofreader, prompt, ask = self.patches()
         with env, translator, proofreader, prompt, ask, patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
             self.assertEqual(cli.main(["translate", str(self.source), "--template", str(self.template)]), 0)
-        self.assertEqual(self.counts, {"translate": 1, "proofread": 0})
+        self.assertEqual(self.counts, {"translate": 1, "split": 1, "proofread": 0})
         self.assertTrue((self.root / "video.en.ass").is_file())
         self.assertEqual(legacy.read_text(encoding="utf-8"), "untouched old output")

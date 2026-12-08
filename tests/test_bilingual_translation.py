@@ -28,9 +28,30 @@ class BilingualTranslationTests(unittest.TestCase):
         def ask(session, content, validator=None, **kwargs):
             payload = json.loads(content)
             self.calls.append((copy.deepcopy(payload), session.system_prompt))
-            answer = json.dumps(respond(payload))
+            if "SUBTITLE SPLIT" in session.system_prompt:
+                answer = json.dumps(self.split_response(payload, respond))
+            else:
+                answer = json.dumps(respond(payload))
             return answer, validator(answer)
         return patch.object(t.ChatSession, "ask_validated", autospec=True, side_effect=ask)
+
+    def split_response(self, payload, respond):
+        source_key, target_key = self.ctx.source_lang_code, self.ctx.target_lang_code
+        source_payload = {"items": [
+            {"id": item["id"], source_key: item["source"], target_key: item["translation"]}
+            for item in payload["items"]
+        ]}
+        result = respond(source_payload)
+        rows = []
+        for item in result["items"]:
+            events = item.get("split_events")
+            if isinstance(events, list) and events and all(
+                    isinstance(event, dict) and event.get(source_key) and event.get(target_key) for event in events):
+                rows.append({"id": item["id"], "source_parts": [event[source_key] for event in events],
+                             "target_parts": [event[target_key] for event in events]})
+            else:
+                rows.append(item)
+        return {"items": rows}
 
     def good(self, payload):
         return {"items": [{"id": i["id"], "zh": "A natural whole translation.", "split_events": [
@@ -39,18 +60,23 @@ class BilingualTranslationTests(unittest.TestCase):
     def run_translation(self, **kwargs):
         return bt.translate_events(self.transcript, self.ctx, self.llm, "style", **kwargs)
 
-    def test_short_sentence_is_segmented_in_translation_call_without_math_inputs(self):
+    def test_translation_then_split_use_separate_focused_requests(self):
         with self.reply(self.good):
             self.assertTrue(self.run_translation())
-        self.assertEqual(len(self.calls), 1)
-        item = self.calls[0][0]["items"][0]
+        self.assertEqual(len(self.calls), 2)
+        translation_payload, translation_prompt = self.calls[0]
+        item = translation_payload["items"][0]
         for key in ("boundaries", "limits", "words", "split_events", "start", "end"):
             self.assertNotIn(key, item)
         self.assertEqual(item["en"], self.segment.text)
+        self.assertNotIn("SUBTITLE SPLIT", translation_prompt)
         self.assertEqual([e.en for e in self.segment.split_events], ["Hello,", "nice day!"])
         self.assertTrue(all(e.start is None for e in self.segment.split_events))
         self.assertTrue(t.source_events_are_valid(self.segment))
-        self.assertIn("Do not calculate character counts", self.calls[0][1])
+        split_payload, split_prompt = self.calls[1]
+        self.assertIn("SUBTITLE SPLIT", split_prompt)
+        self.assertEqual(set(split_payload["items"][0]), {"id", "source", "translation"})
+        self.assertNotIn("FULL GLOSSARY", split_prompt)
 
     def test_target_join_variations_do_not_collapse_events(self):
         with self.reply(self.good):
@@ -59,6 +85,34 @@ class BilingualTranslationTests(unittest.TestCase):
         self.assertEqual(len(self.segment.split_events), 2)
         with self.reply(lambda _: self.fail("natural target variation must remain cacheable")):
             self.assertFalse(self.run_translation())
+
+    def test_split_request_does_not_repeat_the_translation_glossary(self):
+        glossary = "FULL GLOSSARY:\n" + "term rule\n" * 100
+        with self.reply(self.good):
+            bt.translate_events(self.transcript, self.ctx, self.llm, glossary)
+        self.assertIn("FULL GLOSSARY", self.calls[0][1])
+        self.assertNotIn("FULL GLOSSARY", self.calls[1][1])
+
+    def test_split_prompt_fallback_matches_the_packaged_example(self):
+        example = Path(__file__).resolve().parent.parent / "core" / "subtitle_translation" / "examples" / "split_prompt.example.md"
+        self.assertEqual(example.read_text(encoding="utf-8").strip(), bt.SPLIT_PROMPT_FALLBACK.strip())
+
+    def test_split_stage_reads_a_local_split_prompt_file(self):
+        custom = "LOCAL SPLIT STYLE"
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "split_prompt.md").write_text(custom, encoding="utf-8")
+            with patch.object(t, "_config_root", return_value=directory), self.reply(self.good):
+                self.run_translation()
+        self.assertTrue(self.calls[1][1].startswith(custom))
+
+    def test_split_stage_loads_the_editable_split_prompt(self):
+        custom = "CUSTOM SPLIT STYLE"
+        def load_prompt(name, fallback):
+            return custom if name == "split_prompt" else fallback
+        with patch.object(t, "load_prompt", side_effect=load_prompt), self.reply(self.good):
+            self.run_translation()
+        self.assertTrue(self.calls[1][1].startswith(custom))
+        self.assertNotIn(custom, self.calls[0][1])
 
     def test_source_locator_handles_repetition_whitespace_and_cjk_without_offsets_from_model(self):
         self.assertEqual(bt.source_ranges("go go now", ["go", "go now"], "en"), [(0, 3), (3, 9)])
@@ -77,12 +131,27 @@ class BilingualTranslationTests(unittest.TestCase):
         stderr = io.StringIO()
         with self.reply(respond), patch("sys.stderr", stderr):
             self.run_translation()
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.segment.text, before)
         self.assertEqual(len(self.segment.split_events), 1)
         self.assertEqual(self.segment.split_events[0].zh, self.segment.translation)
+        self.assertEqual(self.segment.split_status, "fallback")
+        self.assertEqual(self.segment.event_plan_key, "")
         self.assertIn("keeping whole bilingual sentence", stderr.getvalue())
         self.assertNotIn("split_reason", self.segment.to_json())
+
+    def test_fallback_event_ids_stay_unique_across_same_length_sentences(self):
+        second = copy.deepcopy(self.segment)
+        second.index = 2
+        self.transcript.segments.append(second)
+        def respond(payload):
+            return {"items": [{"id": item["id"], "zh": "Whole target", "split_events": [
+                {"en": "wrong source", "zh": "bad"}]} for item in payload["items"]]}
+        with self.reply(respond), patch("sys.stderr", io.StringIO()):
+            self.run_translation()
+        self.assertEqual([segment.split_status for segment in self.transcript.segments], ["fallback", "fallback"])
+        ids = [segment.split_events[0].id for segment in self.transcript.segments]
+        self.assertEqual(len(set(ids)), 2)
 
     def test_no_split_only_changes_segmentation_mode_not_translation_call_count(self):
         with self.reply(self.good):
@@ -98,7 +167,7 @@ class BilingualTranslationTests(unittest.TestCase):
         with self.reply(self.good):
             self.run_translation()
         self.assertEqual([(e.start, e.end) for e in self.segment.split_events], [(0, .8), (1, 4)])
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.calls), 2)
 
     def test_missing_default_word_axis_keeps_whole_translation_without_fake_times(self):
         self.segment.segment_timing = {}
@@ -148,7 +217,7 @@ class BilingualTranslationTests(unittest.TestCase):
         self.segment.split_events = [t.SplitEvent(None, None, self.segment.text, "old", "old", (0, len(self.segment.text)))]
         with self.reply(self.good):
             self.run_translation()
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.calls), 2)
         self.assertEqual(len(self.segment.split_events), 2)
 
     def test_cancellation_before_commit_does_not_modify_the_sentence(self):
@@ -235,11 +304,14 @@ class BilingualTranslationTests(unittest.TestCase):
             self.assertIn(f"Translate LLM round {number}: request", log)
             self.assertIn(f"Translate LLM round {number}: response", log)
             self.assertIn(f"Translate LLM round {number}: validated", log)
+            self.assertIn(f"Split LLM round {number}: request", log)
+            self.assertIn(f"Split LLM round {number}: response", log)
+            self.assertIn(f"Split LLM round {number}: validated", log)
         self.assertIn("ids=[1]", log)
         self.assertIn("ids=[2]", log)
         self.assertIn("events=[#1:2]", log)
         self.assertIn("elapsed=", log)
-        self.assertIn("sentence #1 status=split events=2", log)
+        self.assertIn("Split: sentence #1 status=split events=2", log)
         self.assertIn("event #1.1 id=", log)
         self.assertIn("event #1.2 id=", log)
         self.assertIn("time=pending", log)
@@ -263,7 +335,7 @@ class BilingualTranslationTests(unittest.TestCase):
         with self.reply(lambda _: self.fail("log verbosity must not invalidate translation")), patch("sys.stderr", cached_log):
             self.assertFalse(bt.translate_events(self.transcript, self.ctx, self.llm, "private-prompt", ))
         self.assertEqual(snapshot, self.transcript.to_json())
-        self.assertIn("Translate cache: event #1.1", cached_log.getvalue())
+        self.assertIn("Split cache: event #1.1", cached_log.getvalue())
         self.assertIn("cache=hit", cached_log.getvalue())
         self.assertNotIn("Translate LLM round", cached_log.getvalue())
 
@@ -312,7 +384,7 @@ class BilingualTranslationTests(unittest.TestCase):
         self.assertIn("retry=true failed_ids=[2]", log)
         self.assertIn("round 2: request attempt=2/3 items=1 ids=[2]", log)
         self.assertIn("round 1: sentence #2 status=retry", log)
-        self.assertIn("round 2: sentence #2 status=split", log)
+        self.assertIn("Translate sentence #2", log)
         self.assertEqual(log.count("event #1.1 id="), 1)
         self.assertEqual(log.count("event #2.1 id="), 1)
 
@@ -328,7 +400,7 @@ class BilingualTranslationTests(unittest.TestCase):
         with self.reply(lambda _: self.fail("cache must not call the LLM")), patch("sys.stderr", stderr):
             bt.translate_events(self.transcript, self.ctx, self.llm, secret, )
         self.assertNotIn("Translate LLM round", stderr.getvalue())
-        self.assertIn("Translate cache: event #1.1", stderr.getvalue())
+        self.assertIn("Split cache: event #1.1", stderr.getvalue())
         self.assertIn('en="Hello," zh="\u4f60\u597d"', stderr.getvalue())
 
     def test_every_normal_event_is_info_with_complete_text_including_cached(self):
@@ -360,19 +432,29 @@ class BilingualTranslationTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].args[0], "INFO")
         self.assertIn("status=unsplit", events[0].args[1])
+        self.assertEqual(self.segment.split_status, "unsplit")
 
     def test_invalid_json_response_logs_failure_and_retries(self):
         calls = []
         def ask(session, content, validator=None, **kwargs):
             calls.append(content)
-            answer = "invalid json" if len(calls) == 1 else json.dumps(self.good(json.loads(content)))
+            if len(calls) == 1:
+                answer = "invalid json"
+            elif "SUBTITLE SPLIT" in session.system_prompt:
+                items = json.loads(content)["items"]
+                answer = json.dumps({"items": [
+                    {"id": item["id"], "source_parts": ["Hello,", "nice day!"],
+                     "target_parts": ["\u4f60\u597d", "\u7f8e\u597d\u7684\u4e00\u5929"]} for item in items]})
+            else:
+                answer = json.dumps(self.good(json.loads(content)))
             return answer, validator(answer)
         stderr = io.StringIO()
         with patch.object(t.ChatSession, "ask_validated", autospec=True, side_effect=ask), patch("sys.stderr", stderr):
             self.run_translation()
         self.assertIn("round 1: error type=", stderr.getvalue())
         self.assertIn("round 2: request attempt=2/3", stderr.getvalue())
-        self.assertEqual(len(calls), 2)
+        self.assertIn("Split LLM round 1: request", stderr.getvalue())
+        self.assertEqual(len(calls), 3)
 
     def test_failed_sentence_status_is_warning_and_still_fails_the_stage(self):
         def respond(payload):
@@ -408,12 +490,15 @@ class BilingualTranslationTests(unittest.TestCase):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(self.good(payload))))])
         with patch.object(t.ChatSession, "_create_once", autospec=True, side_effect=create), patch("sys.stderr", io.StringIO()):
             self.run_translation()
-        self.assertIs(sessions[0], sessions[1])
-        self.assertEqual(sessions[0].temperature, .3)
-        self.assertEqual([message["role"] for message in requests[1]], ["system", "user", "assistant", "user"])
-        self.assertEqual(json.loads(requests[1][1]["content"])["items"][0]["id"], 1)
-        self.assertEqual(json.loads(requests[1][2]["content"])["items"][0]["zh"], "A natural whole translation.")
-        self.assertEqual(json.loads(requests[1][3]["content"])["items"][0]["id"], 2)
+        translation_sessions = [session for session in sessions if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        translation_requests = [request for request, session in zip(requests, sessions)
+                                if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        self.assertIs(translation_sessions[0], translation_sessions[1])
+        self.assertEqual(translation_sessions[0].temperature, .3)
+        self.assertEqual([message["role"] for message in translation_requests[1]], ["system", "user", "assistant", "user"])
+        self.assertEqual(json.loads(translation_requests[1][1]["content"])["items"][0]["id"], 1)
+        self.assertEqual(json.loads(translation_requests[1][2]["content"])["items"][0]["zh"], "A natural whole translation.")
+        self.assertEqual(json.loads(translation_requests[1][3]["content"])["items"][0]["id"], 2)
 
     def test_rag_batches_use_configured_default_and_full_glossary_stays_in_system_prompt(self):
         second = copy.deepcopy(self.segment)
@@ -443,10 +528,12 @@ class BilingualTranslationTests(unittest.TestCase):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
         with patch.object(t.ChatSession, "_create_once", autospec=True, side_effect=create), patch("sys.stderr", io.StringIO()):
             self.run_translation()
-        self.assertEqual(len(requests), 3)
-        self.assertTrue(all(session is sessions[0] for session in sessions))
-        self.assertEqual(requests[0], requests[1])
-        self.assertEqual(requests[1], requests[2])
+        translation = [(request, session) for request, session in zip(requests, sessions)
+                       if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        self.assertEqual(len(translation), 3)
+        self.assertTrue(all(session is translation[0][1] for _, session in translation))
+        self.assertEqual(translation[0][0], translation[1][0])
+        self.assertEqual(translation[1][0], translation[2][0])
         self.sleep.assert_has_calls([call(3.0), call(6.0)])
 
     def test_separate_translation_runs_do_not_share_conversation_history(self):
@@ -459,7 +546,9 @@ class BilingualTranslationTests(unittest.TestCase):
         with patch.object(t.ChatSession, "_create_once", autospec=True, side_effect=create), patch("sys.stderr", io.StringIO()):
             self.run_translation()
             bt.translate_events(fresh, self.ctx, self.llm, "style")
-        self.assertIsNot(sessions[0], sessions[1])
+        translation_sessions = [session for session in sessions if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        self.assertEqual(len(translation_sessions), 2)
+        self.assertIsNot(translation_sessions[0], translation_sessions[1])
 
     def test_shared_session_does_not_repeat_a_context_length_failure(self):
         with patch.object(t.ChatSession, "_create_once", side_effect=RuntimeError("maximum context length exceeded")) as request, \
@@ -473,24 +562,33 @@ class BilingualTranslationTests(unittest.TestCase):
         second.index = 2
         self.transcript.segments.append(second)
         self.llm.batch_size = 1
-        requests = []
+        requests, sessions = [], []
         def create(session, extra_kwargs):
+            sessions.append(session)
             requests.append(copy.deepcopy(session.messages))
             payload = json.loads(session.messages[-1]["content"])
+            if "SUBTITLE SPLIT" in session.system_prompt:
+                content = {"items": [
+                    {"id": item["id"], "source_parts": ["Hello,", "nice day!"],
+                     "target_parts": ["\u4f60\u597d", "\u7f8e\u597d\u7684\u4e00\u5929"]} for item in payload["items"]]}
+            else:
+                content = self.good(payload)
             return SimpleNamespace(usage=SimpleNamespace(prompt_tokens=8100), choices=[
-                SimpleNamespace(message=SimpleNamespace(content=json.dumps(self.good(payload))))])
+                SimpleNamespace(message=SimpleNamespace(content=json.dumps(content)))])
         retriever = Mock()
         retriever.retrieve_texts.side_effect = [[[{"text": "old evidence"}]], [[{"text": "current evidence"}]]]
         with patch.object(t.ChatSession, "_create_once", autospec=True, side_effect=create), \
              patch.object(self.llm, "cfg", return_value={"model_info": [
                  {"id": self.llm.model_name(), "context_length": 10000}]}):
             self.run_translation(retriever=retriever)
-        self.assertEqual(len(requests), 2)
-        self.assertEqual(requests[0][0], requests[1][0])
-        self.assertNotIn("retrieved_context", requests[1][1]["content"])
-        self.assertEqual(json.loads(requests[1][2]["content"])["items"],
+        translation_requests = [request for request, session in zip(requests, sessions)
+                                if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        self.assertEqual(len(translation_requests), 2)
+        self.assertEqual(translation_requests[0][0], translation_requests[1][0])
+        self.assertNotIn("retrieved_context", translation_requests[1][1]["content"])
+        self.assertEqual(json.loads(translation_requests[1][2]["content"])["items"],
                          [{"id": 1, "zh": "A natural whole translation."}])
-        self.assertIn("current evidence", requests[1][-1]["content"])
+        self.assertIn("current evidence", translation_requests[1][-1]["content"])
         self.assertEqual(len(self.segment.split_events), 2)
 
     def test_provider_overflow_retries_once_with_same_batch_without_history(self):
@@ -498,8 +596,9 @@ class BilingualTranslationTests(unittest.TestCase):
         second.index = 2
         self.transcript.segments.append(second)
         self.llm.batch_size = 1
-        requests = []
+        requests, sessions = [], []
         def create(session, extra_kwargs):
+            sessions.append(session)
             requests.append(copy.deepcopy(session.messages))
             if len(session.messages) > 2:
                 raise RuntimeError("maximum context length exceeded")
@@ -507,8 +606,10 @@ class BilingualTranslationTests(unittest.TestCase):
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(self.good(payload))))])
         with patch.object(t.ChatSession, "_create_once", autospec=True, side_effect=create):
             self.run_translation()
-        self.assertEqual([len(r) for r in requests], [2, 4, 2])
-        self.assertEqual(requests[2], [requests[1][0], requests[1][-1]])
+        translation_requests = [request for request, session in zip(requests, sessions)
+                                if "TRANSLATE COMPLETE SENTENCES" in session.system_prompt]
+        self.assertEqual([len(r) for r in translation_requests], [2, 4, 2])
+        self.assertEqual(translation_requests[2], [translation_requests[1][0], translation_requests[1][-1]])
 
     def test_rag_and_llm_remain_interleaved_with_each_batch_checkpoint(self):
         second = copy.deepcopy(self.segment)
@@ -529,7 +630,8 @@ class BilingualTranslationTests(unittest.TestCase):
         retriever.retrieve_texts.side_effect = retrieve
         with self.reply(respond):
             self.run_translation(retriever=retriever, checkpoint=lambda: order.append("checkpoint"))
-        self.assertEqual(order, ["rag", "llm", "checkpoint", "rag", "llm", "checkpoint"])
+        self.assertEqual(order, ["rag", "llm", "checkpoint", "rag", "llm", "checkpoint",
+                                 "llm", "checkpoint", "llm", "checkpoint"])
 
     def test_later_retrieval_failure_does_not_discard_completed_batch_checkpoint(self):
         second = copy.deepcopy(self.segment)
@@ -548,8 +650,8 @@ class BilingualTranslationTests(unittest.TestCase):
 
     def test_legacy_iso_key_normalization_and_target_label_cleanup_preserve_source(self):
         def respond(payload):
-            return {"items": [{"id": 1, "ZH": "SRC: TGT: Whole translation.", "split_events": [
-                {"EN": "Hello,", "ZH": "ZH: First part"}, {"EN": "nice day!", "ZH": "TGT: Second part"}]}]}
+            return {"items": [{"id": 1, "zh": "SRC: TGT: Whole translation.", "split_events": [
+                {"en": "Hello,", "zh": "ZH: First part"}, {"en": "nice day!", "zh": "TGT: Second part"}]}]}
 
         with self.reply(respond):
             self.run_translation()

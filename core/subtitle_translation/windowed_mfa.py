@@ -85,8 +85,7 @@ def load_text_checkpoint(source, review, ctx, force=False):
             if (cached.raw == fresh.raw and len(cached.segments) == len(fresh.segments)
                     and all((a.index, a.text, round(a.start, 3), round(a.end, 3), a.source_range, a.source_refs, a.segment_timing)
                             == (b.index, b.text, round(b.start, 3), round(b.end, 3), b.source_range, b.source_refs, b.segment_timing)
-                            and not a.words and (t.source_events_are_valid(a) or (
-                                not a.split_events and not any((a.translation, a.event_plan_key, a.translation_key, a.proofread_key))))
+                            and not a.words and (t.source_events_are_valid(a) or not a.split_events)
                             for a, b in zip(cached.segments, fresh.segments))):
                 return cached, path
         except (OSError, ValueError, TypeError, KeyError, SystemExit):

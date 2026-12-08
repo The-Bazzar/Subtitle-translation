@@ -28,7 +28,24 @@ class TranscriptPipelineTests(unittest.TestCase):
         def ask(session, content, validator=None, retry_template=None, **kwargs):
             payload = json.loads(content)
             self.calls.append((copy.deepcopy(payload), session.system_prompt))
-            answer = json.dumps(responder(payload), ensure_ascii=False)
+            if "SUBTITLE SPLIT" in session.system_prompt:
+                source_payload = {"items": [
+                    {"id": item["id"], "en": item["source"], "zh": item["translation"]}
+                    for item in payload["items"]
+                ]}
+                result = responder(source_payload)
+                rows = []
+                for item in result["items"]:
+                    events = item.get("split_events")
+                    if isinstance(events, list) and events:
+                        rows.append({"id": item["id"], "source_parts": [event["en"] for event in events],
+                                     "target_parts": [event["zh"] for event in events]})
+                    else:
+                        rows.append(item)
+                payload = {"items": rows}
+            else:
+                payload = responder(payload)
+            answer = json.dumps(payload, ensure_ascii=False)
             return answer, validator(answer)
         return patch.object(t.ChatSession, "ask_validated", autospec=True, side_effect=ask)
 
@@ -112,7 +129,7 @@ class TranscriptPipelineTests(unittest.TestCase):
                  patch.object(t, "load_prompt", return_value="style"), self.reply(respond):
                 code = t.main([source_path, "--template", template_path], stage_overrides={"PIPELINE_SKIP_SCENE_DETECTION": "1", "PIPELINE_SKIP_KNOWLEDGE": "1", "PROOFREAD": "0", })
             self.assertIsNone(code)
-            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(len(self.calls), 2)
             with open(os.path.join(directory, "video.en-zh.ass"), encoding="utf-8") as file:
                 ass = file.read()
             self.assertEqual(ass.count("Dialogue:"), 2)
@@ -138,7 +155,7 @@ class TranscriptPipelineTests(unittest.TestCase):
                  patch("sys.stderr", stderr), self.reply(respond):
                 code = t.main([source_path, "--template", template_path], stage_overrides={"PIPELINE_SKIP_SCENE_DETECTION": "1", "PIPELINE_SKIP_KNOWLEDGE": "1", "PROOFREAD": "0", })
             self.assertIsNone(code)
-            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(len(self.calls), 3)
             with open(os.path.join(directory, "video.en-zh.ass"), encoding="utf-8") as file:
                 ass = file.read()
             self.assertEqual(ass.count("Dialogue:"), 1)

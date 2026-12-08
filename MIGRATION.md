@@ -1,5 +1,9 @@
 # Migration
 
+## 待发布：翻译与断句拆为两次请求
+
+translate 不再在同一响应返回整句译文和字幕片段：先请求整句翻译，再单独请求 split。split 使用外置 `split_prompt.md`（缺失时用包内 example；`SPLIT_PROMPT_FALLBACK` 与 example 一致），只接收 id、源文和整句译文，不加载 glossary/RAG。旧联合协议缓存（`semantic-bilingual-events-*`）不再命中，首次运行会重新翻译和分割；MFA、batch generation、锁和校对协议不变。split 失败仍保留整句并回退为 `fallback`，但不写分割身份，下次继续重试。
+
 ## 待发布：源文审阅只接受局部编辑
 
 英文 source_review 增加局部词改预算和词序保护。较大改写按原有机制逐项重试，仍不合格则透传听录。旧 source_review 快照不会原位修改，但新运行不再复用旧策略的采用稿；有需要可用 translate --only-glossary 重新生成。原始识别 JSON 与词轴不改。

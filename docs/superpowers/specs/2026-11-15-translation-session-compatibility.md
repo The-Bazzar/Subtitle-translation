@@ -9,7 +9,7 @@
 - system 顺序为既有风格/简介/完整 glossary、检索规则（启用时）、JSON 通用规则、2.0.2 原样批协议，最后追加联合翻译/语义 split 协议。
 - user 的 items 只包含 id、实际源文及 retrieved_context；RAG 按 TRANSLATE_BATCH_SIZE 分组调用 retrieve_texts(texts)，不覆盖 top_k，让 EMBEDDING_TOP_K 生效。
 - 各批按 RAG -> LLM -> 检查点顺序执行，不预取全项目。后续检索失败不阻止之前成功批次保存，缓存验证仍在当前批检索后进行。
-- 不再附加 context_before/context_after，删除 TRANSLATE_CONTEXT_WINDOW。联合 split 仍只占同一请求回合，不恢复独立 split 调用。
+- 不再附加 context_before/context_after，删除 TRANSLATE_CONTEXT_WINDOW。split 是独立请求、独立会话；翻译阶段只保留整句译文历史。
 - 翻译最多三次尝试，重试间隔 3/6 秒；上下文超限直接停止，不重复发送超限请求。传输/JSON 失败恢复本轮请求前的历史，再次发送同一请求，不积累重复 user；已通过结构校验的真实响应正常保留。
 - 保留实际非空译文、局部失败项重试、整句回退、检查点、日志和取消传播。source_review 保持原有两次尝试及独立会话，其他工具调用不变。
 
@@ -33,7 +33,7 @@ CLI 通过内部参数区分显式运行与 pipeline/batch 阶段调用；不增
 
 ## 内部续跑缓存
 
-semantic-bilingual-events-v2-shared-session 区分旧调用结果；prompt、模型、实际 RAG 输入、源文和 generation 继续绑定身份。
+translation-whole-sentences-v3 与 subtitle-split-v3 区分旧调用结果；prompt、模型、实际 RAG 输入、源文、整句译文和 generation 继续绑定身份。
 为验证实际输入，按批读取 RAG 也可能覆盖缓存项目；这保留 2.1 的严格缓存校验，不能退回仅凭 translation 非空就判定完成。
 命中的句段只记录缓存结果，不请求模型、不重建虚假的历史。部分续跑只对待处理句段构建新会话，不恢复跨进程聊天，与 2.0.2 的待处理项语义一致。
 pipeline/batch 与默认程序化阶段入口保留此策略；显式 translate 不复用保存的译文/校对结果。
