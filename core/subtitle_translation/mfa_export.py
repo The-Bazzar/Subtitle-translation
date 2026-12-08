@@ -11,6 +11,11 @@ import re
 import sys
 from pathlib import Path
 
+try:  # Run as a package during tests, as a sibling script inside MFA.
+    from .artifacts import atomic_write_json
+except ImportError:  # pragma: no cover - exercised by the MFA tool environment
+    from artifacts import atomic_write_json
+
 
 def environment_fingerprint() -> str:
     distributions = sorted((item.metadata.get("Name", ""), item.version)
@@ -93,7 +98,7 @@ def main(argv=None) -> int:
     if args.aligned_directory:
         ids = json.loads(Path(args.ids_file).read_text(encoding="utf-8"))["ids"]
         result["items"] = export_corpus_words(Path(args.aligned_directory), ids)
-    Path(args.output).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(args.output, result)
     return 0
 
 

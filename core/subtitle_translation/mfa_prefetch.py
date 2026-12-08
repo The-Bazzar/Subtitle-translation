@@ -10,6 +10,11 @@ import os
 import re
 from pathlib import Path
 
+try:  # Run as a package during tests, as a sibling script inside MFA.
+    from .artifacts import atomic_write_text
+except ImportError:  # pragma: no cover - exercised by the MFA tool environment
+    from artifacts import atomic_write_text
+
 
 def model_snapshot() -> Path:
     from huggingface_hub import snapshot_download
@@ -69,7 +74,7 @@ def main(argv=None) -> int:
         load_vad(model_snapshot(), Path(args.savedir))
     result = cache_info(Path(os.environ["HF_HOME"]))
     if args.output:
-        Path(args.output).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        atomic_write_text(args.output, json.dumps(result, indent=2) + "\n")
     else:
         print(json.dumps(result))
     return 0
