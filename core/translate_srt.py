@@ -4360,8 +4360,7 @@ def translate_description(
         chapters = []
     if not desc_text.strip() and not title and not chapters:
         if metadata_header:
-            with open(ctx.target_desc, "w", encoding="utf-8") as f:
-                f.write(metadata_header)
+            atomic_write_text(ctx.target_desc, metadata_header)
         return ctx.target_desc
     request_fields = {
         "title": title,
