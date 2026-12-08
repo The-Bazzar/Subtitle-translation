@@ -67,7 +67,7 @@ class MfaPipelineTests(unittest.TestCase):
     def test_cli_mfa_flow_translates_before_alignment_and_does_not_repeat_glossary(self):
         from subtitle_translation import windowed_mfa
         from subtitle_translation import bilingual_translation
-        source = t.Transcript(str(self.root / "video.json"), "en", [t.TranscriptSegment(1, 0, 1, "Hello.")])
+        source = t.Transcript(str(self.root / "video.json"), "en", [t.TranscriptSegment(1, 0, 1, "Hello.", translation="Translated.")])
         t.save_transcript(source, source.path)
         template = self.root / "template.ass"
         template.write_text("synthetic template", encoding="utf-8")

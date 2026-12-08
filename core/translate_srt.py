@@ -4250,6 +4250,12 @@ def all_events(transcript: Transcript) -> list[SplitEvent]:
             events.append(SplitEvent(seg.start, seg.end, seg.source_text(), seg.translation))
     if any(event.start is None or event.end is None for event in events):
         raise ValueError("cannot export text events before timing is complete")
+    if any(not math.isfinite(event.start) or not math.isfinite(event.end) or event.end <= event.start
+           for event in events):
+        raise ValueError("cannot export invalid subtitle timing")
+    if any(not isinstance(event.en, str) or not event.en.strip()
+           or not isinstance(event.zh, str) or not event.zh.strip() for event in events):
+        raise ValueError("cannot export empty subtitle text")
     return events
 
 

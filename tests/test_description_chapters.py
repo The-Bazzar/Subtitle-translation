@@ -142,7 +142,8 @@ class DescriptionChapterTests(unittest.TestCase):
 
     def test_main_translates_container_chapters_without_source_description_file(self):
         source = self.root / "film name.json"
-        source.write_text(json.dumps({"language": "en", "segments": [{"text": "hello", "start": 0, "end": 1}]}), encoding="utf-8")
+        source.write_text(json.dumps({"language": "en", "segments": [
+            {"text": "hello", "translation": "translated", "start": 0, "end": 1}]}), encoding="utf-8")
         template = self.root / "template.ass"
         template.write_text("synthetic template", encoding="utf-8")
         (self.root / "film name.original.mkv").write_bytes(b"synthetic original")

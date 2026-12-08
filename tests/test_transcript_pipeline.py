@@ -56,6 +56,18 @@ class TranscriptPipelineTests(unittest.TestCase):
                 t.source_first_rows(json.dumps({"items": rows}), [1])
 
 
+    def test_all_events_rejects_empty_target_text(self):
+        segment = t.TranscriptSegment(1, 0.0, 1.0, "Hello")
+        segment.split_events = [t.SplitEvent(0.0, 1.0, "Hello", "")]
+        with self.assertRaisesRegex(ValueError, "empty subtitle"):
+            t.all_events(t.Transcript("video.json", "en", [segment]))
+
+    def test_all_events_rejects_invalid_timing(self):
+        segment = t.TranscriptSegment(1, 0.0, 1.0, "Hello")
+        segment.split_events = [t.SplitEvent(1.0, 0.0, "Hello", "Target")]
+        with self.assertRaisesRegex(ValueError, "invalid subtitle timing"):
+            t.all_events(t.Transcript("video.json", "en", [segment]))
+
     def test_main_has_no_separate_split_call_and_does_not_export_on_translation_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "video.json")
