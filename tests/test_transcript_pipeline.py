@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import translate_srt as t
@@ -61,6 +62,19 @@ class TranscriptPipelineTests(unittest.TestCase):
         segment.split_events = [t.SplitEvent(0.0, 1.0, "Hello", "")]
         with self.assertRaisesRegex(ValueError, "empty subtitle"):
             t.all_events(t.Transcript("video.json", "en", [segment]))
+
+    def test_broken_template_does_not_leave_fresh_srt_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = t.TranscriptContext.from_json(str(Path(directory) / "video.json"),
+                                                source_lang="en", target_lang="zh")
+            segment = t.TranscriptSegment(1, 0.0, 1.0, "Hello", translation="Target",
+                                          split_events=[t.SplitEvent(0.0, 1.0, "Hello", "Target")])
+            transcript = t.Transcript(str(Path(directory) / "video.json"), "en", [segment])
+            with patch.object(t, "load_template", side_effect=ValueError("bad template")):
+                with self.assertRaises(ValueError):
+                    t.export_subtitles(transcript, ctx, str(Path(directory) / "template.ass"))
+            self.assertFalse(Path(ctx.split_source_srt).exists())
+            self.assertFalse(Path(ctx.split_target_srt).exists())
 
     def test_write_ass_rejects_invalid_events_before_template_io(self):
         event = t.SplitEvent(0.0, 1.0, "Hello", "")

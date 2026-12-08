@@ -4363,11 +4363,12 @@ def write_ass(
 @logged_stage("export")
 def export_subtitles(transcript: Transcript, ctx: TranscriptContext, template_path: str) -> list[SplitEvent]:
     events = all_events(transcript)
-    write_srt_events(ctx.split_source_srt, events, "en", validate=False)
-    write_srt_events(ctx.split_target_srt, events, "zh", validate=False)
+    # Render ASS first so a broken template cannot leave fresh SRTs behind.
     write_ass(ctx.source_ass, template_path, ctx.base, events, AssOutputMode.SOURCE, validate=False)
     write_ass(ctx.target_ass, template_path, ctx.base, events, AssOutputMode.TARGET, validate=False)
     write_ass(ctx.bilingual_ass, template_path, ctx.base, events, AssOutputMode.BILINGUAL, validate=False)
+    write_srt_events(ctx.split_source_srt, events, "en", validate=False)
+    write_srt_events(ctx.split_target_srt, events, "zh", validate=False)
     return events
 
 
