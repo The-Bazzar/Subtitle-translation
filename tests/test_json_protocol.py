@@ -1930,9 +1930,8 @@ class JsonProtocolTests(unittest.TestCase):
                 t.embedding_function(cfg, {"CUSTOM_API_KEY": "secret"})
 
     def test_embedding_stage_enabled_skips_only_scenes(self):
-        self.assertFalse(t.embedding_enabled_for_stage(True, False))
-        self.assertTrue(t.embedding_enabled_for_stage(False, True))
-        self.assertTrue(t.embedding_enabled_for_stage(False, False))
+        self.assertFalse(t.embedding_enabled_for_stage(True))
+        self.assertTrue(t.embedding_enabled_for_stage(False))
 
     def test_build_embedding_chunks_groups_transcript_segments(self):
         transcript = t.Transcript(

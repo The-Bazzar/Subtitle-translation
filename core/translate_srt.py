@@ -1175,7 +1175,7 @@ def env_int(value: str, default: int) -> int:
     return parsed if parsed > 0 else default
 
 
-def embedding_enabled_for_stage(only_scenes: bool, only_glossary: bool) -> bool:
+def embedding_enabled_for_stage(only_scenes: bool) -> bool:
     return not only_scenes
 
 
@@ -3097,7 +3097,7 @@ def build_glossary_with_tools(
     raise RuntimeError("glossary tool session ended without final answer")
 
 
-def write_glossary_generation_fallback(ctx: TranscriptContext, options: GlossaryBuildOptions) -> str:
+def write_glossary_generation_fallback(ctx: TranscriptContext) -> str:
     glossary = write_glossary_file(ctx, ensure_local_metadata_in_glossary("", ctx))
     if glossary:
         log("INFO", f'Glossary fallback: {ctx.glossary}')
@@ -3222,7 +3222,7 @@ def build_glossary(
         glossary = ensure_local_metadata_in_glossary(glossary_output.markdown, ctx)
     except Exception as e:
         log("WARNING", f'Warning: glossary generation failed: {e}')
-        return write_glossary_generation_fallback(ctx, options)
+        return write_glossary_generation_fallback(ctx)
 
     glossary = write_glossary_file(ctx, glossary)
     log("INFO", f'Glossary: {ctx.glossary}')
@@ -4535,7 +4535,7 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         args.beautified_json or "",
     )
     embedding_config = EmbeddingConfig.from_env(env, ctx)
-    embedding_active = embedding_config.enabled and embedding_enabled_for_stage(args.only_scenes, args.only_glossary)
+    embedding_active = embedding_config.enabled and embedding_enabled_for_stage(args.only_scenes)
     if args.print_output_path:
         print(os.path.abspath(ctx.bilingual_ass))
         print(f"OUTPUT_ASS={os.path.abspath(ctx.bilingual_ass)}")
