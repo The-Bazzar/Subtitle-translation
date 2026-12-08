@@ -4420,23 +4420,22 @@ def translate_description(
         log("WARNING", f'Warning: description translation failed: {e}')
         return ctx.target_desc
 
-    with open(ctx.target_desc, "w", encoding="utf-8") as f:
-        if translated_title:
-            f.write(f"{translated_title}\n\n")
-        f.write(metadata_header)
+    parts = []
+    if translated_title:
+        parts.append(f"{translated_title}\n\n")
+    parts.append(metadata_header)
+    if translated_desc:
+        parts.append(translated_desc + "\n")
+    if chapter_output:
         if translated_desc:
-            f.write(translated_desc)
-            f.write("\n")
-        if chapter_output:
-            if translated_desc:
-                f.write("\n")
-            f.write("章节：\n")
-            for chapter in chapter_output:
-                f.write(f"{chapter.timecode} {chapter.title}\n")
-        if translated_tags:
-            if translated_desc or chapter_output:
-                f.write("\n")
-            f.write(f"标签：{', '.join(translated_tags)}\n")
+            parts.append("\n")
+        parts.append("章节：\n")
+        parts.extend(f"{chapter.timecode} {chapter.title}\n" for chapter in chapter_output)
+    if translated_tags:
+        if translated_desc or chapter_output:
+            parts.append("\n")
+        parts.append(f"标签：{', '.join(translated_tags)}\n")
+    atomic_write_text(ctx.target_desc, "".join(parts))
     log("INFO", f'Description: {ctx.target_desc}')
     return ctx.target_desc
 
