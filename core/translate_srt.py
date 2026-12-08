@@ -1741,8 +1741,9 @@ def load_prompt(filename: str, fallback: str) -> str:
                     content = f.read().strip()
                 if content:
                     return content
-            except OSError:
-                pass
+                log("WARNING", f"Prompt {filename}{suffix} is empty; using fallback")
+            except OSError as error:
+                log("WARNING", f"Could not read prompt {filename}{suffix}: {type(error).__name__}")
     return fallback
 
 
