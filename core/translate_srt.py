@@ -4195,8 +4195,20 @@ def srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def _validate_events(events: list[SplitEvent]) -> None:
+    if any(event.start is None or event.end is None for event in events):
+        raise ValueError("cannot export text events before timing is complete")
+    if any(not math.isfinite(event.start) or not math.isfinite(event.end) or event.end <= event.start
+           for event in events):
+        raise ValueError("cannot export invalid subtitle timing")
+    if any(not isinstance(event.en, str) or not event.en.strip()
+           or not isinstance(event.zh, str) or not event.zh.strip() for event in events):
+        raise ValueError("cannot export empty subtitle text")
+
+
 @logged_stage("export")
 def write_srt_events(output_path: str, events: list[SplitEvent], field_name: str) -> None:
+    _validate_events(events)
     with open(output_path, "w", encoding="utf-8") as f:
         for i, event in enumerate(events, 1):
             text = getattr(event, field_name)
@@ -4248,14 +4260,7 @@ def all_events(transcript: Transcript) -> list[SplitEvent]:
             events.extend(seg.split_events)
         else:
             events.append(SplitEvent(seg.start, seg.end, seg.source_text(), seg.translation))
-    if any(event.start is None or event.end is None for event in events):
-        raise ValueError("cannot export text events before timing is complete")
-    if any(not math.isfinite(event.start) or not math.isfinite(event.end) or event.end <= event.start
-           for event in events):
-        raise ValueError("cannot export invalid subtitle timing")
-    if any(not isinstance(event.en, str) or not event.en.strip()
-           or not isinstance(event.zh, str) or not event.zh.strip() for event in events):
-        raise ValueError("cannot export empty subtitle text")
+    _validate_events(events)
     return events
 
 
@@ -4284,6 +4289,7 @@ def write_ass(
     mode: AssOutputMode | str,
 ) -> None:
     output_mode = AssOutputMode.normalize(mode)
+    _validate_events(events)
     header, events_header = load_template(template_path)
     header = re.sub(r"Title:\s*.*", f"Title: {title}", header)
     with open(output_path, "w", encoding="utf-8") as f:
