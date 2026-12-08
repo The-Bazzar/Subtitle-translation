@@ -1871,6 +1871,9 @@ def get_scene_changes(
         result = subprocess.run(cmd, capture_output=True, timeout=900)
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return None
+    if getattr(result, "returncode", 0) != 0:
+        log("WARNING", f"Scene detection failed: ffmpeg exit code {result.returncode}")
+        return None
 
     times = []
     for line in subprocess_text(result.stderr).splitlines():

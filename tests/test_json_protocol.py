@@ -2351,6 +2351,15 @@ class JsonProtocolTests(unittest.TestCase):
             with patch.object(t.subprocess, "run", side_effect=FileNotFoundError("ffmpeg")):
                 self.assertIsNone(t.get_scene_changes(video.name, 0.15, 0.1))
 
+    def test_get_scene_changes_returns_none_on_ffmpeg_failure(self):
+        class FakeCompletedProcess:
+            returncode = 1
+            stderr = b"invalid input\n"
+
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as video:
+            with patch.object(t.subprocess, "run", return_value=FakeCompletedProcess()):
+                self.assertIsNone(t.get_scene_changes(video.name, 0.15, 0.1))
+
     def test_get_scene_changes_decodes_ffmpeg_stderr_bytes_with_replacement(self):
         class FakeCompletedProcess:
             stderr = b"bad-byte:\xa4\n[Parsed_showinfo] pts_time:1.25\n"
