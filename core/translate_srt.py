@@ -1890,6 +1890,10 @@ def scene_timecode(seconds: float) -> str:
     return srt_time(seconds).replace(",", ".")
 
 
+def scenechange_text(times: list[float]) -> str:
+    return "".join(f"{float(time):.6f}\n" for time in times)
+
+
 def write_scene_change_sidecars(
     ctx: TranscriptContext,
     video_path: str,
@@ -1915,7 +1919,7 @@ def write_scene_change_sidecars(
     }
     # The JSON is the cache gate; write the plain time list first so a failure
     # cannot leave a new JSON identity next to a stale scenechange.txt.
-    atomic_write_text(ctx.scenechange_txt, "".join(f"{float(time):.6f}\n" for time in scene_changes))
+    atomic_write_text(ctx.scenechange_txt, scenechange_text(scene_changes))
     atomic_write_json(ctx.scenes_json, payload)
 
 
@@ -1932,8 +1936,7 @@ def detect_project_scenes(ctx, video_path, options, ):
         cached = read_json_object(ctx.scenes_json)
         if cached.get("scene_input_key") == identity and os.path.isfile(ctx.scenechange_txt):
             times = [float(row["time"]) for row in cached["scene_changes"]]
-            expected = "".join(f"{time:.6f}\n" for time in times)
-            if _read_text_file(ctx.scenechange_txt) == expected:
+            if _read_text_file(ctx.scenechange_txt) == scenechange_text(times):
                 return times
     except (OSError, ValueError, KeyError, TypeError):
         pass
