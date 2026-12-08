@@ -2344,6 +2344,11 @@ class JsonProtocolTests(unittest.TestCase):
                  patch.object(t.subprocess, "run", return_value=SimpleNamespace(stdout=value)):
                 self.assertEqual(t.get_frame_rate("video.mkv"), 24.0)
 
+    def test_get_frame_rate_ignores_output_from_a_failed_ffprobe(self):
+        result = SimpleNamespace(stdout=b"24/1", returncode=1)
+        with patch.object(t.subprocess, "run", return_value=result):
+            self.assertEqual(t.get_frame_rate("video.mkv"), 24.0)
+
     def test_get_scene_changes_handles_missing_ffmpeg_stderr(self):
         class FakeCompletedProcess:
             stderr = None

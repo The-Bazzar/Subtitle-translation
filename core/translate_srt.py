@@ -1838,6 +1838,8 @@ def get_frame_rate(video_path: str) -> float:
     ]
     try:
         result = subprocess.run(cmd, capture_output=True, timeout=30)
+        if getattr(result, "returncode", 0) != 0:
+            return 24.0
         fps_str = subprocess_text(result.stdout).strip()
         if "/" in fps_str:
             num, den = fps_str.split("/")
