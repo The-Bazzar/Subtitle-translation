@@ -4732,12 +4732,11 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         return 1
     if knowledge_done:
         try:
-            from subtitle_translation.config import ProjectConfig
             if admission_guard:
                 admission_guard()
             save_transcript(transcript, str(text_checkpoint))
             transcript, timing_marker, timing_key = windowed_mfa.finish_timing(
-                transcript, review, mfa_media, mfa_runtime, ProjectConfig.load(), ctx,
+                transcript, review, mfa_media, mfa_runtime, scene_config, ctx,
                 video_path, scene_options, args.skip_scene_detection, args.force or args.rerun_translation, admission_guard,
             )
             changed = True
