@@ -4373,12 +4373,13 @@ def translate_description(
     llm: LLMConfig,
     retriever: EmbeddingRetriever | None = None,
     glossary_path: str = "",
+    ffmpeg_path: str | None = None,
 ) -> str:
     title, webpage_url, tags = read_metadata(ctx)
     metadata_header = read_metadata_header(ctx)
     desc_text = _read_text_file(ctx.desc) if os.path.isfile(ctx.desc) else ""
     try:
-        chapters = read_original_chapters(ctx.dir, ctx.base)
+        chapters = read_original_chapters(ctx.dir, ctx.base, ffmpeg_path)
     except (OSError, ValueError) as error:
         log("WARNING", f'Warning: original chapter extraction failed: {error}')
         chapters = []
@@ -4786,7 +4787,8 @@ def _run_translate_command(args, env, script_dir, admission_guard):
     if os.path.isfile(ctx.desc) or original_chapter_media(ctx.dir, ctx.base) is not None:
         if admission_guard:
             admission_guard()
-        translate_description(ctx, llm, retriever=retriever, glossary_path=glossary_path)
+        translate_description(ctx, llm, retriever=retriever, glossary_path=glossary_path,
+                              ffmpeg_path=ffmpeg_path)
     log("INFO", f'SRT:      {ctx.split_source_srt}')
     log("INFO", f'          {ctx.split_target_srt}')
     log("INFO", f'ASS:      {ctx.source_ass}')

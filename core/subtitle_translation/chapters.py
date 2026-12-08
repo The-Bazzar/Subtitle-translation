@@ -60,13 +60,16 @@ def parse_chapters(payload: dict) -> list[Chapter]:
             for index, (start, title) in enumerate(chapters, 1)]
 
 
-def read_original_chapters(directory: str, base: str) -> list[Chapter]:
+def read_original_chapters(directory: str, base: str, ffmpeg_path: str | None = None) -> list[Chapter]:
     original = original_chapter_media(directory, base)
     if original is None:
         return []
-    config = ProjectConfig.load()
-    ffmpeg = config.resolve_tool("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg")
-    ffprobe = _ffprobe_path(ffmpeg or "ffmpeg")
+    if ffmpeg_path is None:
+        config = ProjectConfig.load()
+        ffmpeg_path = config.resolve_tool(
+            "FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg"
+        )
+    ffprobe = _ffprobe_path(ffmpeg_path or "ffmpeg")
     result = capture_command(
         [ffprobe, "-v", "error", "-show_chapters", "-of", "json", str(original)],
         cwd=original.parent, timeout=30,

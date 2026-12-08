@@ -23,6 +23,17 @@ class DescriptionChapterTests(unittest.TestCase):
         return {"title": "Translated title", "description": "Translated description.", "tags": ["cinema"],
                 "chapters": values if values is not None else [{"id": 1, "title": "\u5f00\u573a"}, {"id": 2, "title": "\u65b0\u955c\u5934"}]}
 
+    def test_read_original_chapters_uses_an_explicit_ffmpeg_path(self):
+        original = self.root / "film name.original.mkv"
+        original.write_bytes(b"synthetic media placeholder")
+        output = {"chapters": [{"start_time": "0.000000", "tags": {"title": "Opening"}}]}
+        with patch.object(chapters, "_ffprobe_path", return_value="configured ffprobe.exe") as ffprobe, \
+             patch.object(chapters, "capture_command", return_value=SimpleNamespace(returncode=0, stdout=json.dumps(output))) as capture:
+            result = chapters.read_original_chapters(self.ctx.dir, self.ctx.base, "configured ffmpeg.exe")
+        self.assertEqual(result, [chapters.Chapter(1, 0, "Opening")])
+        ffprobe.assert_called_once_with("configured ffmpeg.exe")
+        self.assertEqual(capture.call_args.args[0][0], "configured ffprobe.exe")
+
     def test_extracts_original_mkv_only_and_passes_path_as_one_argument(self):
         original = self.root / "film name.original.mkv"
         original.write_bytes(b"synthetic media placeholder")
