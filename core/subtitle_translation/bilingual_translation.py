@@ -300,22 +300,16 @@ def _split_translated_events(transcript, ctx, llm, split_system, budget, *, chec
     return changed
 
 
-@logged_stage("translate")
-def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, split_enabled=True,
-                     checkpoint=None, admission_guard=None):
-    """Translate complete sentences, then split them into subtitle events.
-
-    Phase 1 uses the shared translation session, glossary and RAG; phase 2 uses
-    a small prompt with only id/source/translation. Neither phase asks the model
-    for time: event times are projected locally from ASR words or by windowed MFA.
-    """
+def _translate_whole_sentences(transcript, ctx, llm, system_prompt, retriever, budget, *,
+                               checkpoint=None, admission_guard=None):
+    """Phase 1: translate complete sentences with the shared session, glossary and RAG."""
     import translate_srt as t
 
     style = system_prompt + ("\n\n" + t._RETRIEVED_CONTEXT_RULES if retriever is not None else "")
     prompt = _batch_prompt(style, TRANSLATE_PROTOCOL, ctx)
     window = window_for(llm)
-    history = TranslationContext(window, ctx.source_lang_code, ctx.target_lang_code, llm.cfg().get("request_kwargs") or {})
-    budget = max(1, llm.batch_size)
+    history = TranslationContext(window, ctx.source_lang_code, ctx.target_lang_code,
+                                 llm.cfg().get("request_kwargs") or {})
     plans = {}
     changed = False
 
@@ -351,8 +345,6 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
             log("WARNING", f'Translate LLM round {number}: sentence #{item_id} status={status}')
 
     round_log = _round_logger("Translate", ctx, on_validated=log_failed)
-
-    # Phase 1: whole-sentence translation (shared session, glossary, RAG).
     session = None
     for start in range(0, len(transcript.segments), budget):
         pending = prepare_batch(transcript.segments[start:start + budget])
@@ -378,6 +370,25 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
             checkpoint()
         if errors:
             raise ValueError("bilingual translation failed: " + "; ".join(f"#{i}: {e}" for i, e in errors.items()))
+    return changed
+
+
+@logged_stage("translate")
+def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, split_enabled=True,
+                     checkpoint=None, admission_guard=None):
+    """Translate complete sentences, then split them into subtitle events.
+
+    Phase 1 uses the shared translation session, glossary and RAG; phase 2 uses
+    a small prompt with only id/source/translation. Neither phase asks the model
+    for time: event times are projected locally from ASR words or by windowed MFA.
+    """
+    import translate_srt as t
+
+    budget = max(1, llm.batch_size)
+    changed = _translate_whole_sentences(
+        transcript, ctx, llm, system_prompt, retriever, budget,
+        checkpoint=checkpoint, admission_guard=admission_guard,
+    )
 
     if not split_enabled:
         whole_changed = _whole_events(transcript, ctx)
