@@ -62,6 +62,11 @@ class TranscriptPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty subtitle"):
             t.all_events(t.Transcript("video.json", "en", [segment]))
 
+    def test_write_ass_rejects_invalid_events_before_template_io(self):
+        event = t.SplitEvent(0.0, 1.0, "Hello", "")
+        with self.assertRaisesRegex(ValueError, "empty subtitle"):
+            t.write_ass("unused.ass", "missing.ass", "title", [event], t.AssOutputMode.TARGET)
+
     def test_all_events_rejects_invalid_timing(self):
         segment = t.TranscriptSegment(1, 0.0, 1.0, "Hello")
         segment.split_events = [t.SplitEvent(1.0, 0.0, "Hello", "Target")]

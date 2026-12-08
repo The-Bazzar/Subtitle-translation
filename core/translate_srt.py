@@ -4207,8 +4207,9 @@ def _validate_events(events: list[SplitEvent]) -> None:
 
 
 @logged_stage("export")
-def write_srt_events(output_path: str, events: list[SplitEvent], field_name: str) -> None:
-    _validate_events(events)
+def write_srt_events(output_path: str, events: list[SplitEvent], field_name: str, *, validate: bool = True) -> None:
+    if validate:
+        _validate_events(events)
     with open(output_path, "w", encoding="utf-8") as f:
         for i, event in enumerate(events, 1):
             text = getattr(event, field_name)
@@ -4287,9 +4288,12 @@ def write_ass(
     title: str,
     events: list[SplitEvent],
     mode: AssOutputMode | str,
+    *,
+    validate: bool = True,
 ) -> None:
     output_mode = AssOutputMode.normalize(mode)
-    _validate_events(events)
+    if validate:
+        _validate_events(events)
     header, events_header = load_template(template_path)
     header = re.sub(r"Title:\s*.*", f"Title: {title}", header)
     with open(output_path, "w", encoding="utf-8") as f:
@@ -4316,11 +4320,11 @@ def write_ass(
 @logged_stage("export")
 def export_subtitles(transcript: Transcript, ctx: TranscriptContext, template_path: str) -> list[SplitEvent]:
     events = all_events(transcript)
-    write_srt_events(ctx.split_source_srt, events, "en")
-    write_srt_events(ctx.split_target_srt, events, "zh")
-    write_ass(ctx.source_ass, template_path, ctx.base, events, AssOutputMode.SOURCE)
-    write_ass(ctx.target_ass, template_path, ctx.base, events, AssOutputMode.TARGET)
-    write_ass(ctx.bilingual_ass, template_path, ctx.base, events, AssOutputMode.BILINGUAL)
+    write_srt_events(ctx.split_source_srt, events, "en", validate=False)
+    write_srt_events(ctx.split_target_srt, events, "zh", validate=False)
+    write_ass(ctx.source_ass, template_path, ctx.base, events, AssOutputMode.SOURCE, validate=False)
+    write_ass(ctx.target_ass, template_path, ctx.base, events, AssOutputMode.TARGET, validate=False)
+    write_ass(ctx.bilingual_ass, template_path, ctx.base, events, AssOutputMode.BILINGUAL, validate=False)
     return events
 
 
