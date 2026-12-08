@@ -565,11 +565,16 @@ class LLMConfig:
                          _BUILTIN_PROVIDERS.get(self.provider), model)
 
 
+def _provider_key_name(provider: str) -> str:
+    key_name = (load_providers().get(provider) or {}).get("env_key")
+    return key_name if isinstance(key_name, str) else ""
+
+
 def _env_api_key(provider: str, env: dict[str, str]) -> Optional[str]:
     if not provider:
         return None
-    key_name = (load_providers().get(provider) or {}).get("env_key")
-    return env.get(key_name) if isinstance(key_name, str) and env.get(key_name) else None
+    key_name = _provider_key_name(provider)
+    return env.get(key_name) if key_name and env.get(key_name) else None
 
 
 def translate_llm_from_env(env: dict[str, str], batch_size: int) -> LLMConfig:
@@ -1715,9 +1720,9 @@ def load_env(script_dir: str) -> dict[str, str]:
 
 
 def get_api_key(provider: str, env: dict[str, str]) -> str:
-    key_name = load_providers()[provider]["env_key"]
-    key = env.get(key_name, "")
+    key = _env_api_key(provider, env)
     if not key:
+        key_name = _provider_key_name(provider) or provider
         log("ERROR", f'Error: {key_name} not found in environment or .env file.')
         log("INFO", f'Set it in .env: {key_name}=your_key_here')
         sys.exit(1)
