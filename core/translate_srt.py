@@ -1931,7 +1931,10 @@ def detect_project_scenes(ctx, video_path, options, ):
     try:
         cached = read_json_object(ctx.scenes_json)
         if cached.get("scene_input_key") == identity and os.path.isfile(ctx.scenechange_txt):
-            return [float(row["time"]) for row in cached["scene_changes"]]
+            times = [float(row["time"]) for row in cached["scene_changes"]]
+            expected = "".join(f"{time:.6f}\n" for time in times)
+            if _read_text_file(ctx.scenechange_txt) == expected:
+                return times
     except (OSError, ValueError, KeyError, TypeError):
         pass
     options.fps = get_frame_rate(video_path)
