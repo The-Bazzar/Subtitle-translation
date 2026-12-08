@@ -1841,10 +1841,12 @@ def get_frame_rate(video_path: str) -> float:
         fps_str = subprocess_text(result.stdout).strip()
         if "/" in fps_str:
             num, den = fps_str.split("/")
-            return float(num) / float(den) if den != "0" else 24.0
-        if fps_str:
-            return float(fps_str)
-    except (subprocess.TimeoutExpired, FileNotFoundError, ValueError):
+            value = float(num) / float(den) if den != "0" else 0.0
+        else:
+            value = float(fps_str) if fps_str else 0.0
+        if math.isfinite(value) and value > 0:
+            return value
+    except (subprocess.TimeoutExpired, FileNotFoundError, ValueError, ZeroDivisionError):
         pass
     return 24.0
 

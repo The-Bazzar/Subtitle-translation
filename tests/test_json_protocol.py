@@ -2338,6 +2338,12 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertIsNone(fields.get_target({"target": "legacy"}))
 
 
+    def test_get_frame_rate_rejects_nonpositive_or_nonfinite_rates(self):
+        for value in (b"0/1", b"0", b"nan", b"-24"):
+            with self.subTest(value=value), \
+                 patch.object(t.subprocess, "run", return_value=SimpleNamespace(stdout=value)):
+                self.assertEqual(t.get_frame_rate("video.mkv"), 24.0)
+
     def test_get_scene_changes_handles_missing_ffmpeg_stderr(self):
         class FakeCompletedProcess:
             stderr = None
