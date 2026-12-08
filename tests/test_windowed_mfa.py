@@ -397,6 +397,19 @@ class WindowedMfaTests(unittest.TestCase):
                 t.main(["missing.json", flag, *value])
             self.assertEqual(caught.exception.code, 2)
 
+    def test_scene_cache_invalidates_when_tool_paths_change(self):
+        video = self.root / "video.mkv"
+        video.write_bytes(b"synthetic video")
+        first = t.SceneDetectionOptions(ffmpeg_path="ffmpeg-a", ffprobe_path="ffprobe-a")
+        second = t.SceneDetectionOptions(ffmpeg_path="ffmpeg-b", ffprobe_path="ffprobe-b")
+        with patch.object(t, "get_frame_rate", return_value=24), \
+             patch.object(t, "get_scene_changes", return_value=[1.25]):
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), first), [1.25])
+        with patch.object(t, "get_frame_rate", return_value=24), \
+             patch.object(t, "get_scene_changes", return_value=[2.5]) as detect:
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), second), [2.5])
+        detect.assert_called_once()
+
     def test_scene_detection_uses_configured_ffmpeg_and_ffprobe_paths(self):
         video = self.root / "video.mkv"
         video.write_bytes(b"synthetic video")
