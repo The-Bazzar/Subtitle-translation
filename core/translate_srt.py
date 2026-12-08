@@ -1932,9 +1932,11 @@ def detect_project_scenes(ctx, video_path, options, ):
     if not video_path or not os.path.isfile(video_path):
         return []
     stat = os.stat(video_path)
+    options.fps = get_frame_rate(video_path)
     identity = json_sha256({"video": os.path.abspath(video_path), "size": stat.st_size,
                             "mtime_ns": stat.st_mtime_ns, "threshold": options.scene_threshold,
-                            "min_interval_frames": options.min_scene_interval_frames})
+                            "min_interval_frames": options.min_scene_interval_frames,
+                            "fps": options.fps})
     try:
         cached = read_json_object(ctx.scenes_json)
         if cached.get("scene_input_key") == identity and os.path.isfile(ctx.scenechange_txt):
@@ -1943,7 +1945,6 @@ def detect_project_scenes(ctx, video_path, options, ):
                 return times
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    options.fps = get_frame_rate(video_path)
     changes = get_scene_changes(video_path, options.scene_threshold,
                                 options.min_scene_interval_frames / options.fps, )
     if changes is None:

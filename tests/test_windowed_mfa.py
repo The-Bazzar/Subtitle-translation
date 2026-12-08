@@ -406,6 +406,18 @@ class WindowedMfaTests(unittest.TestCase):
         self.assertFalse(Path(self.ctx.scenes_json).exists())
         self.assertFalse(Path(self.ctx.scenechange_txt).exists())
 
+    def test_scene_cache_invalidates_when_fps_changes(self):
+        video = self.root / "video.mkv"
+        video.write_bytes(b"synthetic video")
+        with patch.object(t, "get_frame_rate", return_value=24), \
+             patch.object(t, "get_scene_changes", return_value=[1.25]):
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), t.SceneDetectionOptions()), [1.25])
+        with patch.object(t, "get_frame_rate", return_value=30), \
+             patch.object(t, "get_scene_changes", return_value=[2.5]) as detect:
+            self.assertEqual(t.detect_project_scenes(self.ctx, str(video), t.SceneDetectionOptions()), [2.5])
+        detect.assert_called_once()
+        self.assertEqual(t.read_json_object(self.ctx.scenes_json)["fps"], 30)
+
     def test_scene_sidecar_cache_recomputes_when_text_disagrees(self):
         video = self.root / "video.mkv"
         video.write_bytes(b"synthetic video")
