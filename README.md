@@ -186,6 +186,7 @@ URL batch 无法表达已有输入映射，配置 skip download/whisper 会在�
 真实媒体、安装/平台、模型质量和 CUDA 验收单独进行。
 
 - [迁移说明](MIGRATION.md)
+- [v2.1.3 发布说明](docs/releases/v2.1.3.md)
 - [v2.1.2 发布说明](docs/releases/v2.1.2.md)
 - [v2.1.1 发布说明](docs/releases/v2.1.1.md)
 - [技术与协作约束](AGENTS.md)
