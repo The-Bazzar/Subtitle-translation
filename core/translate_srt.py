@@ -4314,13 +4314,14 @@ def write_ass(
 
 
 @logged_stage("export")
-def export_subtitles(transcript: Transcript, ctx: TranscriptContext, template_path: str) -> None:
+def export_subtitles(transcript: Transcript, ctx: TranscriptContext, template_path: str) -> list[SplitEvent]:
     events = all_events(transcript)
     write_srt_events(ctx.split_source_srt, events, "en")
     write_srt_events(ctx.split_target_srt, events, "zh")
     write_ass(ctx.source_ass, template_path, ctx.base, events, AssOutputMode.SOURCE)
     write_ass(ctx.target_ass, template_path, ctx.base, events, AssOutputMode.TARGET)
     write_ass(ctx.bilingual_ass, template_path, ctx.base, events, AssOutputMode.BILINGUAL)
+    return events
 
 
 DESCRIPTION_TRANSLATE_PROMPT = """You are a professional translator. Translate the following video title, description, and tags from ${SOURCE_LANG} to ${TARGET_LANG}.
@@ -4745,8 +4746,7 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         log("ERROR", f'Error: template.ass not found: {template_path}')
         sys.exit(1)
 
-    events = all_events(transcript)
-    export_subtitles(transcript, ctx, template_path)
+    events = export_subtitles(transcript, ctx, template_path)
 
     if os.path.isfile(ctx.desc) or original_chapter_media(ctx.dir, ctx.base) is not None:
         if admission_guard:
