@@ -1006,9 +1006,7 @@ def write_web_evidence_sidecar(ctx: TranscriptContext, sidecar: WebEvidenceSidec
             except OSError:
                 pass
         return sidecar
-    with open(ctx.web_evidence_json, "w", encoding="utf-8") as f:
-        json.dump(sidecar.to_json_value(), f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    atomic_write_json(ctx.web_evidence_json, sidecar.to_json_value())
     return sidecar
 
 
