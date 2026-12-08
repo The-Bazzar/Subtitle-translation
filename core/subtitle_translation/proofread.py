@@ -205,7 +205,7 @@ def main(argv=None):
             retriever = t.refresh_embedding_retriever(transcript, config, env, ctx, fatal=True) if config.enabled else None
             prompt = t.render_prompt_template(t.load_prompt("proofread_prompt", t._PROOFREAD_PROMPT_FALLBACK), ctx)
             prompt += t.load_description(ctx.desc)
-            prompt += t.load_glossary_prompt_context(args.glossary or ctx.glossary, retriever)
+            prompt += t.load_glossary_prompt_context(args.glossary or ctx.glossary)
             for segment in transcript.segments:
                 segment.proofread_key = ""
             original = copy.deepcopy(transcript)

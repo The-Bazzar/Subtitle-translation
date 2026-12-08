@@ -1982,7 +1982,7 @@ def load_glossary(glossary_path: str) -> str:
     )
 
 
-def load_glossary_prompt_context(glossary_path: str, retriever: EmbeddingRetriever | None) -> str:
+def load_glossary_prompt_context(glossary_path: str) -> str:
     return load_glossary(glossary_path)
 
 
@@ -4389,7 +4389,7 @@ def translate_description(
     )
     try:
         system_prompt = render_prompt_template(DESCRIPTION_TRANSLATE_PROMPT, ctx)
-        glossary_context = load_glossary_prompt_context(glossary_path or ctx.glossary, retriever=retriever)
+        glossary_context = load_glossary_prompt_context(glossary_path or ctx.glossary)
         if glossary_context:
             system_prompt += glossary_context
         if retriever is not None:
@@ -4673,7 +4673,7 @@ def _run_translate_command(args, env, script_dir, admission_guard):
     )
     desc_context = load_description(ctx.desc)
     glossary_path = args.glossary or ctx.glossary
-    glossary_text = load_glossary_prompt_context(glossary_path, retriever=retriever)
+    glossary_text = load_glossary_prompt_context(glossary_path)
     if desc_context:
         system_prompt += desc_context
         proofread_prompt += desc_context

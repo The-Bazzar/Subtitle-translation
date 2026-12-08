@@ -1483,22 +1483,15 @@ class JsonProtocolTests(unittest.TestCase):
 
         self.assertEqual(queries, ["Original Title", "source concept"])
 
-    def test_glossary_prompt_context_keeps_full_text_when_retriever_is_available(self):
-        class FalseyRetriever:
-            def __bool__(self):
-                return False
-
+    def test_glossary_prompt_context_keeps_the_full_glossary(self):
         with tempfile.TemporaryDirectory() as tmp:
             glossary = os.path.join(tmp, "glossary.md")
             with open(glossary, "w", encoding="utf-8") as f:
                 f.write("# 术语知识库\n\n- discipline: 纪律")
 
-            resident = t.load_glossary_prompt_context(glossary, retriever=FalseyRetriever())
-            fallback = t.load_glossary_prompt_context(glossary, retriever=None)
+            prompt = t.load_glossary_prompt_context(glossary)
 
-        self.assertIn("# 术语知识库", resident)
-        self.assertIn("# 术语知识库", fallback)
-        self.assertEqual(resident, fallback)
+        self.assertIn("# 术语知识库", prompt)
 
 
     def test_chat_session_passes_provider_response_format(self):
