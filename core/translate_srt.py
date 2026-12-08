@@ -3757,11 +3757,11 @@ def source_first_model_identity(llm: LLMConfig) -> dict:
     return {"provider": llm.provider, "model": llm.model_name(), "config": config}
 
 
-def source_first_context(transcript: Transcript, segment: TranscriptSegment, window: int = 1) -> dict:
+def source_first_context(transcript: Transcript, segment: TranscriptSegment) -> dict:
     position = next(i for i, item in enumerate(transcript.segments) if item is segment)
     return {
-        "context_before": [s.source_text() for s in transcript.segments[max(0, position - window):position]],
-        "context_after": [s.source_text() for s in transcript.segments[position + 1:position + 1 + window]],
+        "context_before": [s.source_text() for s in transcript.segments[max(0, position - 1):position]],
+        "context_after": [s.source_text() for s in transcript.segments[position + 1:position + 2]],
     }
 
 
