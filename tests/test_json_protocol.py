@@ -2338,6 +2338,11 @@ class JsonProtocolTests(unittest.TestCase):
         self.assertIsNone(fields.get_target({"target": "legacy"}))
 
 
+    def test_translate_llm_uses_the_env_key_without_reloading_dotenv(self):
+        with patch.object(t, "load_providers", return_value={"fake": {"env_key": "FAKE_KEY"}}):
+            llm = t.translate_llm_from_env({"TRANSLATE_PROVIDER": "fake", "FAKE_KEY": "secret"}, 20)
+        self.assertEqual(llm.resolve_key(), "secret")
+
     def test_get_frame_rate_rejects_nonpositive_or_nonfinite_rates(self):
         for value in (b"0/1", b"0", b"nan", b"-24"):
             with self.subTest(value=value), \

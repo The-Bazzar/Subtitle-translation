@@ -565,10 +565,19 @@ class LLMConfig:
                          _BUILTIN_PROVIDERS.get(self.provider), model)
 
 
+def _env_api_key(provider: str, env: dict[str, str]) -> Optional[str]:
+    if not provider:
+        return None
+    key_name = (load_providers().get(provider) or {}).get("env_key")
+    return env.get(key_name) if isinstance(key_name, str) and env.get(key_name) else None
+
+
 def translate_llm_from_env(env: dict[str, str], batch_size: int) -> LLMConfig:
+    provider = env.get("TRANSLATE_PROVIDER", "").strip()
     return LLMConfig(
-        provider=env.get("TRANSLATE_PROVIDER", "").strip(),
+        provider=provider,
         model=env.get("TRANSLATE_MODEL", "").strip(),
+        api_key=_env_api_key(provider, env),
         batch_size=batch_size,
     )
 
@@ -586,7 +595,8 @@ def proofread_llm_from_env(env: dict[str, str], translate_llm: LLMConfig, batch_
     return LLMConfig(
         provider=provider,
         model=model,
-        api_key=translate_llm.api_key if provider == translate_llm.provider else None,
+        api_key=(translate_llm.api_key if provider == translate_llm.provider
+                 else _env_api_key(provider, env)),
         batch_size=env_int(env.get("PROOFREAD_BATCH_SIZE", ""), max(1, batch_size // 2)),
     )
 
@@ -608,7 +618,8 @@ def glossary_llm_from_env(
     return LLMConfig(
         provider=provider,
         model=model,
-        api_key=translate_llm.api_key if translate_llm and provider == translate_llm.provider else None,
+        api_key=(translate_llm.api_key if translate_llm and provider == translate_llm.provider
+                 else _env_api_key(provider, env)),
         batch_size=translate_llm.batch_size if translate_llm else batch_size,
     )
 
