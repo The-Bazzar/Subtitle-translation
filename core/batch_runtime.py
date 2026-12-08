@@ -19,6 +19,7 @@ import langcodes
 
 import translate_srt
 
+from subtitle_translation.artifacts import atomic_write_json, atomic_write_text
 from subtitle_translation.config import ProjectConfig, resolve_mfa_enabled
 from subtitle_translation.stages import (
     burn_video,
@@ -634,11 +635,8 @@ def write_report(
     json_path = path if path.suffix.lower() == ".json" else path.with_suffix(".json")
     text_path.parent.mkdir(parents=True, exist_ok=True)
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    text_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    json_path.write_text(
-        json.dumps(report_payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write_text(text_path, "\n".join(lines) + "\n")
+    atomic_write_json(json_path, report_payload)
 
 
 def _main(argv: Sequence[str] | None = None) -> int:

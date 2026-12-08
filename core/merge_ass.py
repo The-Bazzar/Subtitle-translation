@@ -9,6 +9,8 @@ from collections import defaultdict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from subtitle_translation.artifacts import atomic_write_text
+
 
 @dataclass(frozen=True)
 class DialogueEvent:
@@ -200,8 +202,7 @@ def merge_ass_files(zh_path: str, en_path: str, output_path: str | None = None) 
 
     final_output = output_path or default_output_path(zh_path)
     content = build_output_document(zh_doc, en_doc)
-    with open(final_output, "w", encoding="utf-8") as f:
-        f.write(content)
+    atomic_write_text(final_output, content)
     return os.path.abspath(final_output)
 
 
