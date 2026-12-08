@@ -4219,12 +4219,13 @@ def _validate_events(events: list[SplitEvent]) -> None:
 def write_srt_events(output_path: str, events: list[SplitEvent], field_name: str, *, validate: bool = True) -> None:
     if validate:
         _validate_events(events)
-    with open(output_path, "w", encoding="utf-8") as f:
-        for i, event in enumerate(events, 1):
-            text = getattr(event, field_name)
-            f.write(f"{i}\n")
-            f.write(f"{srt_time(event.start)} --> {srt_time(event.end)}\n")
-            f.write(f"{ass_escape(text)}\n\n")
+    lines = []
+    for i, event in enumerate(events, 1):
+        text = getattr(event, field_name)
+        lines.append(f"{i}\n")
+        lines.append(f"{srt_time(event.start)} --> {srt_time(event.end)}\n")
+        lines.append(f"{ass_escape(text)}\n\n")
+    atomic_write_text(output_path, "".join(lines))
 
 
 def ass_time(seconds: float) -> str:
@@ -4300,23 +4301,22 @@ def write_ass(
         _validate_events(events)
     header, events_header = load_template(template_path)
     header = re.sub(r"Title:\s*.*", f"Title: {title}", header)
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(header)
-        f.write(events_header)
-        if output_mode == AssOutputMode.BILINGUAL:
-            for event in events:
-                f.write(
-                    f"Dialogue: 0,{ass_time(event.start)},{ass_time(event.end)},"
-                    f"{ASS_BILINGUAL_STYLE},,0,0,0,,{bilingual_ass_text(event.en, event.zh)}\n"
-                )
-            return
+    lines = [header, events_header]
+    if output_mode == AssOutputMode.BILINGUAL:
+        for event in events:
+            lines.append(
+                f"Dialogue: 0,{ass_time(event.start)},{ass_time(event.end)},"
+                f"{ASS_BILINGUAL_STYLE},,0,0,0,,{bilingual_ass_text(event.en, event.zh)}\n"
+            )
+    else:
         for track in ASS_OUTPUT_TRACKS[output_mode]:
             for event in events:
                 text = ass_escape(str(getattr(event, track.field_name)))
-                f.write(
+                lines.append(
                     f"Dialogue: 0,{ass_time(event.start)},{ass_time(event.end)},"
                     f"{track.style},,0,0,0,,{text}\n"
                 )
+    atomic_write_text(output_path, "".join(lines))
 
 
 @logged_stage("export")
