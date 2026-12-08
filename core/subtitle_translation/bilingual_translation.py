@@ -204,6 +204,29 @@ def log_events(segment, ctx, whole, events, status, prefix, *, cached=False, war
                    f" {ctx.target_lang_code}={json.dumps(subtitle.zh, ensure_ascii=False)}")
 
 
+def _whole_events(transcript, ctx):
+    """Build one whole-sentence event per translated segment (SPLIT_ENABLED=0)."""
+    import translate_srt as t
+
+    changed = False
+    for segment in transcript.segments:
+        if not segment.translation:
+            continue
+        if (not segment.split_events or len(segment.split_events) != 1
+                or segment.split_events[0].en != segment.text or segment.split_status != "unsplit"):
+            segment.split_events = [whole_event(
+                segment, segment.translation,
+                segment.translation_key or f"no-split:{segment.index}",
+            )]
+            segment.event_plan_key = ""
+            segment.split_status = "unsplit"
+            segment.split_reason = segment.split_reason_detail = ""
+            segment.proofread_key = ""
+            changed = True
+        log_events(segment, ctx, segment.translation, segment.split_events, "unsplit", "Split:")
+    return changed
+
+
 def _split_translated_events(transcript, ctx, llm, split_system, budget, *, checkpoint=None, admission_guard=None):
     """Run only the split phase; no glossary/RAG and no conversation history."""
     import translate_srt as t
@@ -357,21 +380,10 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
             raise ValueError("bilingual translation failed: " + "; ".join(f"#{i}: {e}" for i, e in errors.items()))
 
     if not split_enabled:
-        for segment in transcript.segments:
-            if not segment.translation:
-                continue
-            if (not segment.split_events or len(segment.split_events) != 1
-                    or segment.split_events[0].en != segment.text or segment.split_status != "unsplit"):
-                segment.split_events = [whole_event(segment, segment.translation, segment.translation_key or f"no-split:{segment.index}")]
-                segment.event_plan_key = ""
-                segment.split_status = "unsplit"
-                segment.split_reason = segment.split_reason_detail = ""
-                segment.proofread_key = ""
-                changed = True
-            log_events(segment, ctx, segment.translation, segment.split_events, "unsplit", "Split:")
-        if checkpoint and changed:
+        whole_changed = _whole_events(transcript, ctx)
+        if checkpoint and (changed or whole_changed):
             checkpoint()
-        return changed
+        return changed or whole_changed
 
     # Phase 2: split only; no glossary/RAG and no conversation history.
     split_style = t.render_prompt_template(t.load_prompt("split_prompt", SPLIT_PROMPT_FALLBACK), ctx)
