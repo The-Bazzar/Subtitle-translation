@@ -334,7 +334,7 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
         return events
 
     def split_events_detail(data):
-        return "events=[" + ",".join(f"#{i}:{len(split_results[i])}" for i in data["accepted"]) + "]"
+        return "events=[" + ",".join(f"#{i}:{len(split_results.get(i, ()))}" for i in data["accepted"]) + "]"
 
     split_round_log = _round_logger("Split", ctx, extra=split_events_detail)
 

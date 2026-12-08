@@ -295,7 +295,8 @@ def finish_timing(transcript, review, media, runtime, config, ctx, video, option
             manifest = read_json_object(marker)
             if manifest["key"] == key and manifest["sha256"] == file_sha256(ctx.beautified_json):
                 cached = t.load_transcript(ctx.beautified_json)
-                if all(t.source_events_are_valid(s) for s in cached.segments):
+                if all(t.source_events_are_valid(s) and all(e.zh.strip() for e in s.split_events)
+                       for s in cached.segments):
                     return cached, marker, key
         except (OSError, ValueError, TypeError, KeyError, SystemExit):
             # A stale timed projection does not invalidate translated text.

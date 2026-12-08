@@ -265,6 +265,27 @@ class WindowedMfaTests(unittest.TestCase):
         self.assertEqual(key, key2)
         self.assertEqual(source.to_json(), before)
 
+    def test_timed_cache_rejects_empty_target_text(self):
+        review = self.review(["Hello world."], [[10, 12]])
+        source = self.planned(review)
+        self.translate(source)
+        def native(*args, **kwargs):
+            return {"status": "available", "words": [
+                {"word": "hello", "start": 0.1, "end": 0.4}, {"word": "world", "start": 0.6, "end": 0.9}]}
+        with self.corpus_reply(native):
+            first, marker, key = w.finish_timing(source, review, self.audio, self.runtime, None, self.ctx,
+                "", t.SceneDetectionOptions(), True, False, )
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            t.save_transcript(first, self.ctx.beautified_json)
+            atomic_write_json(marker, {"key": key, "sha256": file_sha256(self.ctx.beautified_json)})
+            cached = t.load_transcript(self.ctx.beautified_json)
+            cached.segments[0].split_events[0].zh = ""
+            t.save_transcript(cached, self.ctx.beautified_json)
+            atomic_write_json(marker, {"key": key, "sha256": file_sha256(self.ctx.beautified_json)})
+            second, _, _ = w.finish_timing(source, review, self.audio, self.runtime, None, self.ctx,
+                "", t.SceneDetectionOptions(), True, False, )
+        self.assertTrue(all(event.zh for event in second.segments[0].split_events))
+
     def test_cancellation_is_not_converted_to_coarse_fallback(self):
         review = self.review(["Hello world."], [[10, 12]])
         source = self.planned(review)
