@@ -4250,10 +4250,6 @@ def ass_escape(text: str) -> str:
     return " ".join(text.replace("\\N", " ").split())
 
 
-def wrap_cjk(text: str, max_chars: int = 25) -> str:
-    return ass_escape(text)
-
-
 def bilingual_ass_text(source_text: str, target_text: str) -> str:
     return f"{ass_escape(target_text)}\\N{{\\rbi-en}}{ass_escape(source_text)}"
 
@@ -4273,7 +4269,6 @@ def all_events(transcript: Transcript) -> list[SplitEvent]:
 class AssTrack:
     field_name: str
     style: str
-    wrap_text: bool = False
 
 
 ASS_BILINGUAL_STYLE = "bi-zh"
@@ -4281,7 +4276,7 @@ ASS_BILINGUAL_STYLE = "bi-zh"
 
 ASS_OUTPUT_TRACKS: dict[AssOutputMode, tuple[AssTrack, ...]] = {
     AssOutputMode.SOURCE: (AssTrack("en", "bi-en"),),
-    AssOutputMode.TARGET: (AssTrack("zh", "bi-zh", wrap_text=True),),
+    AssOutputMode.TARGET: (AssTrack("zh", "bi-zh"),),
 }
 
 
@@ -4313,8 +4308,6 @@ def write_ass(
         for track in ASS_OUTPUT_TRACKS[output_mode]:
             for event in events:
                 text = ass_escape(str(getattr(event, track.field_name)))
-                if track.wrap_text:
-                    text = wrap_cjk(text)
                 f.write(
                     f"Dialogue: 0,{ass_time(event.start)},{ass_time(event.end)},"
                     f"{track.style},,0,0,0,,{text}\n"
