@@ -4195,14 +4195,18 @@ def srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def has_subtitle_text(events: list[SplitEvent]) -> bool:
+    return all(isinstance(event.en, str) and event.en.strip()
+               and isinstance(event.zh, str) and event.zh.strip() for event in events)
+
+
 def _validate_events(events: list[SplitEvent]) -> None:
     if any(event.start is None or event.end is None for event in events):
         raise ValueError("cannot export text events before timing is complete")
     if any(not math.isfinite(event.start) or not math.isfinite(event.end) or event.end <= event.start
            for event in events):
         raise ValueError("cannot export invalid subtitle timing")
-    if any(not isinstance(event.en, str) or not event.en.strip()
-           or not isinstance(event.zh, str) or not event.zh.strip() for event in events):
+    if not has_subtitle_text(events):
         raise ValueError("cannot export empty subtitle text")
 
 

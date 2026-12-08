@@ -319,7 +319,7 @@ def translate_events(transcript, ctx, llm, system_prompt, retriever=None, *, spl
             )
             if (segment.event_plan_key == key and segment.split_status != "fallback"
                     and t.source_events_are_valid(segment)
-                    and all(isinstance(event.zh, str) and event.zh.strip() for event in segment.split_events)):
+                    and t.has_subtitle_text(segment.split_events)):
                 status = "split" if len(segment.split_events) > 1 else "unsplit"
                 log_events(segment, ctx, segment.translation, segment.split_events, status, "Split cache:", cached=True)
                 continue
