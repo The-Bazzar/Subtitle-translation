@@ -58,6 +58,6 @@ source sentence
 
 ## 验证
 
-- 全量 `python -m unittest discover -s tests`：530 项运行，526 通过、4 项平台跳过。
+- 全量 `python -m unittest discover -s tests`：532 项运行，528 通过、4 项平台跳过。
 - 覆盖翻译/分割两次请求、翻译缓存、分割缓存、空目标缓存失效（文本缓存与 MFA 定时缓存）、glossary fallback 不缓存、导出前空文本/非法时间拒绝、标准导出只校验一次、直接写 ASS 仍校验、场景 sidecar 缓存一致性、分割回退不缓存、无 split 模式、RAG 只进翻译、共享会话、MFA pending 事件、外置 split prompt 和 fallback 与 example 一致。
 - 真实 LLM 翻译质量仍不由 mock 测试保证；见[前置数据流评审](2026-12-08-upstream-data-flow-review.md)。
