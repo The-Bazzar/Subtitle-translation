@@ -20,7 +20,13 @@ import langcodes
 import translate_srt
 
 from subtitle_translation.artifacts import atomic_write_json, atomic_write_text
-from subtitle_translation.config import ProjectConfig, resolve_mfa_enabled
+from subtitle_translation.config import (
+    ProjectConfig,
+    resolve_harness_provider,
+    resolve_mfa_enabled,
+    resolve_positive_int,
+    resolve_semantic_backend,
+)
 from subtitle_translation.stages import (
     burn_video,
     download_video,
@@ -175,6 +181,16 @@ def batch_stage_plan(burn: bool, values: Mapping[str, str], *, use_mfa: bool | N
     stages = ["download", "prepare", "extract_audio", "asr", "align"]
     if batch_stage_skipped(values, "TRANSLATE"):
         stages.append("existing_ass")
+    elif resolve_semantic_backend(values) == "harness":
+        provider = resolve_harness_provider(values)
+        if use_mfa:
+            stages.extend([f"harness({provider})", "mfa"])
+            if not batch_stage_skipped(values, "SCENE_DETECTION"):
+                stages.append("scene_detection")
+        else:
+            if not batch_stage_skipped(values, "SCENE_DETECTION"):
+                stages.append("scene_detection")
+            stages.append(f"harness({provider})")
     elif use_mfa:
         if not batch_stage_skipped(values, "KNOWLEDGE"):
             stages.append("glossary/source_review")
@@ -302,6 +318,12 @@ def create_platform_postprocess_runner(
 ) -> PostprocessRunner:
     del platform, terminal
     use_mfa = resolve_mfa_enabled(use_mfa, env)
+    semantic_backend = resolve_semantic_backend(env)
+    harness_semaphore = (
+        asyncio.Semaphore(resolve_positive_int(env, "HARNESS_MAX_CONCURRENCY", 1))
+        if semantic_backend == "harness"
+        else None
+    )
     skip_scene_detection = batch_stage_skipped(env, "SCENE_DETECTION")
     skip_knowledge = batch_stage_skipped(env, "KNOWLEDGE")
     skip_translate = batch_stage_skipped(env, "TRANSLATE")
@@ -327,9 +349,9 @@ def create_platform_postprocess_runner(
         try:
             if control is not None and control.force_requested:
                 raise StageAdvancementStopped(f"batch force-interrupted before {stage}")
-            if use_mfa and control is not None:
+            if (use_mfa or semantic_backend == "harness") and control is not None:
                 def admission_guard():
-                    token = control.reserve_command("mfa_continuation")
+                    token = control.reserve_command("mfa_continuation" if use_mfa else "harness_continuation")
                     control.release_command(token)
                 code = await asyncio.to_thread(translate_srt.main, arguments, admission_guard=admission_guard,
                                               stage_overrides={**env, **(overrides or {})})
@@ -367,6 +389,18 @@ def create_platform_postprocess_runner(
             task.ass_path = ass_path
             return
         common = [aligned_json, "--video", edit_video, "--beautified-json", beautified_json]
+        if semantic_backend == "harness":
+            assert harness_semaphore is not None
+            async with harness_semaphore:
+                await invoke_translate(
+                    common,
+                    "harness_postprocess",
+                    {"SEMANTIC_BACKEND": "harness", "MFA_ENABLED": "1" if use_mfa else "0"},
+                )
+            if not task.beautified_candidate_path.is_file() or not ass_path.is_file() or ass_path.stat().st_size <= 0:
+                raise StageCommandError("Harness postprocess did not write expected subtitles and candidate JSON")
+            task.ass_path = ass_path
+            return
         if use_mfa:
             await invoke_translate(common, "mfa_postprocess", {"MFA_ENABLED": "1"})
             if not task.beautified_candidate_path.is_file() or not ass_path.is_file() or ass_path.stat().st_size <= 0:
@@ -646,6 +680,11 @@ def _main(argv: Sequence[str] | None = None) -> int:
     try:
         validate_batch_stage_environment(project_environment)
         args.mfa = resolve_mfa_enabled(None, project_environment)
+        args.semantic_backend = resolve_semantic_backend(project_environment)
+        if args.semantic_backend == "harness":
+            resolve_positive_int(project_environment, "HARNESS_TIMEOUT", 1800)
+            resolve_positive_int(project_environment, "HARNESS_SENTENCE_PART_SIZE", 100)
+            resolve_positive_int(project_environment, "HARNESS_MAX_CONCURRENCY", 1)
         validate_log_level(project_environment.get("LOG_LEVEL", "INFO"))
     except ValueError as error:
         log("ERROR", f'Error: {error}')
@@ -699,6 +738,14 @@ def _run_batch(args, project_environment, plan, report_path, limits, started_at,
             MfaRuntime.for_project(script_dir)
         except (OSError, ValueError) as error:
             log("ERROR", f'Error: MFA preflight failed: {error}')
+            return 2
+    if getattr(args, "semantic_backend", "api") == "harness" and not batch_stage_skipped(project_environment, "TRANSLATE"):
+        from subtitle_translation.harness import preflight_harness
+
+        try:
+            preflight_harness(ProjectConfig(script_dir, project_environment))
+        except (OSError, ValueError) as error:
+            log("ERROR", f'Error: harness preflight failed: {error}')
             return 2
 
     interrupted = False

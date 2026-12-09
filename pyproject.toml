@@ -1,6 +1,6 @@
 [project]
 name = "subtitle-translation"
-version = "2.1.3"
+version = "3.0.0"
 description = "JSON-first WhisperX subtitle translation pipeline"
 requires-python = ">=3.10,<3.14"
 dependencies = [
@@ -30,7 +30,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "core"}
-packages = ["subtitle_translation", "subtitle_translation.examples"]
+packages = ["subtitle_translation", "subtitle_translation.examples", "subtitle_translation.harness"]
 py-modules = [
     "batch",
     "batch_cache",

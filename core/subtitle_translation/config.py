@@ -18,6 +18,33 @@ def resolve_mfa_enabled(cli_value: bool | None, values: Mapping[str, str]) -> bo
     raise ValueError("MFA_ENABLED must be 0/1 or a boolean value")
 
 
+def resolve_semantic_backend(values: Mapping[str, str]) -> str:
+    value = str(values.get("SEMANTIC_BACKEND", "api")).strip().lower()
+    if value in {"", "api"}:
+        return "api"
+    if value == "harness":
+        return "harness"
+    raise ValueError("SEMANTIC_BACKEND must be 'api' or 'harness'")
+
+
+def resolve_harness_provider(values: Mapping[str, str]) -> str:
+    value = str(values.get("HARNESS_PROVIDER", "antigravity")).strip().lower()
+    return value or "antigravity"
+
+
+def resolve_positive_int(values: Mapping[str, str], key: str, default: int) -> int:
+    raw = str(values.get(key, "")).strip()
+    if not raw:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError as error:
+        raise ValueError(f"{key} must be a positive integer") from error
+    if parsed <= 0:
+        raise ValueError(f"{key} must be a positive integer")
+    return parsed
+
+
 def _read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path.is_file():

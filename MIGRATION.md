@@ -1,5 +1,17 @@
 # Migration
 
+## 3.0.0
+
+### 新增 AI Harness 语义后端（首期支持 Google Antigravity `agy`）
+
+新增可选 `.env` 配置 `SEMANTIC_BACKEND=harness`（默认仍为 `api`，不改变现有直连 LLM API 用户的任何行为），可将联网术语调研、`source_review` 局部源文审阅、整句翻译、字幕断句以及简介/章节翻译整体委派给外部 AI Harness 自主完成，再由本地双确定性门禁（`commit-review` / `verify-bundle`）验收并无损回流至现有 `windowed_mfa` 窗口化 MFA 对轴及 ASS/SRT 导出链路。
+
+- 首期支持 `HARNESS_PROVIDER=antigravity`（复用本机已登录的 `agy` CLI 订阅额度）；`codex` 与 `deepseek`（`dsh`）将在后续 `3.x` 小版本迭代接入。
+- 启用前需先安装并交互登录 `agy`；`pipeline`/`batch` 会在启动媒体阶段前执行零额度 `preflight`，缺失或未登录直接报错，不静默回退到直连 API。
+- Harness 模式使用独立缓存身份（`harness-whole-v1` / `harness-split-v1`），不与直连 API 缓存混淆；已有 ASR、场景 sidecar 与原生 MFA 声学缓存可继续复用。
+- 新增 `.env` 键：`SEMANTIC_BACKEND`、`HARNESS_PROVIDER`、`HARNESS_MODEL`、`HARNESS_EFFORT`、`HARNESS_TIMEOUT`、`HARNESS_SENTENCE_PART_SIZE`、`HARNESS_MAX_CONCURRENCY`、`AGY_PATH_WIN`、`AGY_PATH_LINUX`。运行 setup 会自动追加缺失键且不覆盖已有配置。
+- Harness 执行过程通过托管进程逐行流式解析并输出至统一 Loguru `harness` 阶段（`INFO` 展示计划、搜索、单行摘要后的长思考、`out/` 写入、门禁结果与模型回复；完整思考与过程归档在沙盒 `trace_*.md`；低层读文件与单步 token 归入 `DEBUG`）。详见 [v3.0.0 发布说明](docs/releases/v3.0.0.md) 与 [AI Harness 设计规格](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)。
+
 ## 2.1.3
 
 ### 翻译与断句拆为两次请求
