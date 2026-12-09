@@ -4523,11 +4523,21 @@ def main(argv: Sequence[str] | None = None, *, admission_guard=None, stage_overr
     parser.add_argument("--beautified-json", help=argparse.SUPPRESS)
     parser.add_argument("--glossary", metavar="PATH")
     args = parser.parse_args(argv)
-    from subtitle_translation.config import ProjectConfig, resolve_mfa_enabled
+    from subtitle_translation.config import (
+        ProjectConfig,
+        resolve_mfa_enabled,
+        resolve_positive_int,
+        resolve_semantic_backend,
+    )
     try:
         settings = ProjectConfig(Path(script_dir), env)
         validate_log_level(env.get("LOG_LEVEL", "INFO"))
         args.mfa = resolve_mfa_enabled(None, env)
+        args.semantic_backend = resolve_semantic_backend(env)
+        if args.semantic_backend == "harness":
+            resolve_positive_int(env, "HARNESS_TIMEOUT", 1800)
+            resolve_positive_int(env, "HARNESS_SENTENCE_PART_SIZE", 100)
+            resolve_positive_int(env, "HARNESS_MAX_CONCURRENCY", 1)
         args.batch_size = int(env.get("TRANSLATE_BATCH_SIZE", "20") or "20")
         args.scene_threshold = float(env.get("SCENE_THRESHOLD", "0.15") or "0.15")
         args.min_scene_interval_frames = int(env.get("SCENE_MIN_INTERVAL_FRAMES", "2") or "2")
@@ -4581,7 +4591,11 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         args.beautified_json or "",
     )
     embedding_config = EmbeddingConfig.from_env(env, ctx)
-    embedding_active = embedding_config.enabled and embedding_enabled_for_stage(args.only_scenes)
+    embedding_active = (
+        embedding_config.enabled
+        and embedding_enabled_for_stage(args.only_scenes)
+        and getattr(args, "semantic_backend", "api") != "harness"
+    )
     if args.print_output_path:
         print(os.path.abspath(ctx.bilingual_ass))
         print(f"OUTPUT_ASS={os.path.abspath(ctx.bilingual_ass)}")
@@ -4618,6 +4632,11 @@ def _run_translate_command(args, env, script_dir, admission_guard):
         ffmpeg_path=ffmpeg_path,
         ffprobe_path=_ffprobe_path(ffmpeg_path),
     )
+    if getattr(args, "semantic_backend", "api") == "harness" and not args.only_scenes and not args.only_glossary:
+        return _run_harness_translate_command(
+            args, env, source, ctx, scene_config, video_path, scene_options,
+            template_path, ffmpeg_path, admission_guard,
+        )
     knowledge_done = args.mfa and not args.only_scenes and not args.only_glossary
     text_checkpoint = ctx.beautified_json
     timing_marker = timing_key = None
@@ -4813,6 +4832,135 @@ def _run_translate_command(args, env, script_dir, admission_guard):
     log("INFO", f'ASS:      {ctx.source_ass}')
     log("INFO", f'          {ctx.target_ass}')
     log("INFO", f'          {ctx.bilingual_ass}')
+
+
+def _run_harness_translate_command(
+    args,
+    env,
+    source,
+    ctx,
+    scene_config,
+    video_path,
+    scene_options,
+    template_path,
+    ffmpeg_path,
+    admission_guard,
+):
+    from subtitle_translation import windowed_mfa
+    from subtitle_translation.harness import run_harness_semantic_workflow, write_translated_metadata
+    from subtitle_translation.mfa import MfaRuntime
+
+    admission_kwargs = {"admission_guard": admission_guard} if admission_guard else {}
+    mfa_media = mfa_runtime = None
+    mfa_input_sha256 = None
+    timing_marker = timing_key = None
+
+    if args.mfa:
+        try:
+            if ctx.source_lang_code != "en":
+                raise ValueError("MFA path currently supports English source transcripts only")
+            mfa_runtime = MfaRuntime.for_project(Path(_config_root()))
+            wav = Path(ctx.dir) / f"{ctx.base}.wav"
+            mfa_media = Path(video_path) if video_path else wav
+            if not mfa_media.is_file():
+                raise ValueError(f"MFA requires --video or canonical audio: {mfa_media}")
+            mfa_input_sha256 = file_sha256(args.json)
+        except (OSError, ValueError) as error:
+            log("ERROR", f"Error: MFA preflight failed before harness run: {error}")
+            return 1
+    elif not args.skip_scene_detection and video_path and os.path.isfile(video_path):
+        detect_project_scenes(ctx, video_path, scene_options)
+
+    try:
+        outcome = run_harness_semantic_workflow(
+            source,
+            ctx,
+            scene_config,
+            mfa_enabled=args.mfa,
+            split_enabled=not args.no_split,
+            skip_knowledge=args.skip_knowledge,
+            reuse_glossary=args.reuse_glossary,
+            ffmpeg_path=ffmpeg_path,
+            admission_guard=admission_guard,
+        )
+    except (OSError, ValueError, TimeoutError) as error:
+        log("ERROR", f"Error: AI harness semantic stage failed: {error}")
+        return 1
+
+    transcript = outcome.imported.transcript
+    review = outcome.imported.review
+    if args.mfa:
+        try:
+            if admission_guard:
+                admission_guard()
+            transcript, timing_marker, timing_key = windowed_mfa.finish_timing(
+                transcript,
+                review,
+                mfa_media,
+                mfa_runtime,
+                scene_config,
+                ctx,
+                video_path,
+                scene_options,
+                args.skip_scene_detection,
+                args.force or args.rerun_translation,
+                admission_guard,
+            )
+        except (OSError, ValueError) as error:
+            log("ERROR", f"Error: windowed MFA failed: {error}")
+            return 1
+
+    if args.proofread and not args.no_proofread and env.get("PROOFREAD", "0") != "0":
+        proofread_provider = env.get("PROOFREAD_PROVIDER", "").strip() or env.get("TRANSLATE_PROVIDER", "").strip()
+        if not proofread_provider:
+            log("ERROR", "Error: PROOFREAD=1 in harness mode requires PROOFREAD_PROVIDER or TRANSLATE_PROVIDER")
+            return 1
+        base_llm = translate_llm_from_env(env, args.batch_size) if env.get("TRANSLATE_PROVIDER", "").strip() else None
+        proofread_llm = proofread_llm_from_env(env, base_llm, args.batch_size)
+        proofread_prompt = render_prompt_template(
+            load_prompt("proofread_prompt", _PROOFREAD_PROMPT_FALLBACK), ctx
+        )
+        desc_context = load_description(ctx.desc)
+        glossary_text = load_glossary_prompt_context(args.glossary or ctx.glossary)
+        if desc_context:
+            proofread_prompt += desc_context
+        if glossary_text:
+            proofread_prompt += glossary_text
+        proofread_target_events(
+            transcript,
+            ctx,
+            proofread_llm,
+            proofread_prompt,
+            None,
+            retrieval_top_k=proofread_retrieval_top_k_from_env(env),
+            **admission_kwargs,
+        )
+
+    transcript.raw["subtitle_languages"] = {"source": ctx.source_lang_code, "target": ctx.target_lang_code}
+    if args.mfa and mfa_input_sha256 and file_sha256(args.json) != mfa_input_sha256:
+        raise ValueError("source JSON changed during harness translation")
+    if admission_guard:
+        admission_guard()
+    save_transcript(transcript, ctx.beautified_json)
+    if timing_marker is not None:
+        if admission_guard:
+            admission_guard()
+        atomic_write_json(timing_marker, {"key": timing_key, "sha256": file_sha256(ctx.beautified_json)})
+
+    if admission_guard:
+        admission_guard()
+    if not os.path.isfile(template_path):
+        log("ERROR", f"Error: template.ass not found: {template_path}")
+        sys.exit(1)
+
+    export_subtitles(transcript, ctx, template_path)
+    write_translated_metadata(ctx, outcome.imported.translated_metadata, outcome.chapters)
+    log("INFO", f'SRT:      {ctx.split_source_srt}')
+    log("INFO", f'          {ctx.split_target_srt}')
+    log("INFO", f'ASS:      {ctx.source_ass}')
+    log("INFO", f'          {ctx.target_ass}')
+    log("INFO", f'          {ctx.bilingual_ass}')
+    return 0
     log("INFO", f'Events:   {len(events)}')
     print(f"OUTPUT_ASS={os.path.abspath(ctx.bilingual_ass)}")
 

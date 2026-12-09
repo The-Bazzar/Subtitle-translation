@@ -15,7 +15,7 @@
 - **Preflight 探活**：`agy usage` 零额度消耗，可用于语义阶段前校验登录态；失败直接报错，不静默回退到直连 API。
 - **原生联网**：无头 `agy -p` 原生支持 `search_web`，无需本地 Tavily。
 - **细粒度临时权限**：`--mode auto` 在个人账号下不可用，默认 `request-review` 会在无头模式自动拒绝未放行的写文件与命令调用；通过 `--settings <temp.json>` 可仅对本次会话生效、不改写用户全局 `settings.json`，精准放行 `out/**` 写入与两个本地确定性校验命令，无需 `--dangerously-skip-permissions`。
-- **流式协议与防伪造**：`--output-format stream-json` 实时输出 `init`（含 `conversation_id`）、`step_update`（含 `tool_name`、`usage`、`cache_read_tokens`）与 `result`（含 `denied_actions`）；退出码 `0` 不代表交付通过，必须检查 `denied_actions` 并由本地主进程无条件复验产物；支持 `--resume <conversation_id>` 定向续修。
+- **流式协议、实时展示与防伪造**：`--output-format stream-json` 由托管进程逐行流式读取（同时原样归档至沙盒 `agy_stream_*.jsonl` 并生成完整回放 `trace_*.md`）。实时向统一 Loguru `harness` 阶段输出：`INFO` 级别展示会话启动 `[Start]`、步骤计划 `[Plan]`、单行摘要后的思考 `[Think]`（长思考折叠截断为单行摘要，完整原文保留在沙盒 `trace_*.md`）、模型阶段回复 `[Reply]`、联网搜索 `[Search]`、`out/` 文件写入 `[Write]`、双门禁结构化结果 `[Gate]`（失败自动升 `WARNING`）与结束汇总 `[Done]`；低层读取工具（`read_file`/`grep_search` 等）与单步 token 明细归入 `DEBUG`。退出码 `0` 不代表交付通过，必须检查 `denied_actions` 并由本地主进程无条件复验产物；支持 `--resume <conversation_id>` 定向续修。
 
 ## 3. 核心架构：过程放权 + 本地双确定性门禁
 

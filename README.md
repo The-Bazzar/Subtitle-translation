@@ -77,6 +77,7 @@ WhisperX JSON -> glossary/source_review -> whole-sentence translation
   调整场景设置不失效有效译文或字幕时间缓存。
 - PIPELINE_SKIP_BURN=0 才让模板配置下的 pipeline/batch 执行后续硬压。
   prepare-video 保留 CPU decode，优先 NVENC，按既定策略回退 CPU。
+- 可选设置 `SEMANTIC_BACKEND=harness`（首期支持 `HARNESS_PROVIDER=antigravity`，调用本机已登录的 `agy` CLI）将术语调研、源文审阅、翻译、断句和元数据翻译整体委派给 AI Harness；本地通过 `commit-review` / `verify-bundle` 门禁校验并回流 `windowed_mfa` 对轴，失败不静默回退 API。详见 [AI Harness 语义子工作流设计](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)。
 
 SRT 是检查输出，不是输入缓存。原始识别 JSON 不被修订稿覆盖。
 主翻译按 2.0.2 的调用方式共享同项目会话：跨批保留已发送请求和译文，温度 0.3，最多三次尝试。

@@ -7,7 +7,12 @@ from typing import Sequence
 
 import translate_srt
 
-from .config import ProjectConfig, resolve_mfa_enabled
+from .config import (
+    ProjectConfig,
+    resolve_harness_provider,
+    resolve_mfa_enabled,
+    resolve_semantic_backend,
+)
 from .notifications import emit_bell
 from .stages import StageResult, burn_video, download_video, prepare_video, transcribe_video
 from .project_logging import log, project_run
@@ -91,6 +96,16 @@ def pipeline_stage_plan(args: argparse.Namespace) -> list[str]:
         stages.append("whisper")
     if args.skip_translate:
         stages.append("existing_ass")
+    elif getattr(args, "semantic_backend", "api") == "harness":
+        provider = getattr(args, "harness_provider", "antigravity")
+        if getattr(args, "mfa", False):
+            stages.extend([f"harness({provider})", "mfa"])
+            if not args.skip_scene_detection:
+                stages.append("scene_detection")
+        else:
+            if not args.skip_scene_detection:
+                stages.append("scene_detection")
+            stages.append(f"harness({provider})")
     elif getattr(args, "mfa", False):
         if not args.skip_knowledge:
             stages.append("glossary/source_review")
@@ -112,6 +127,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
     config = ProjectConfig.load(args.project_dir)
     try:
         args.mfa = resolve_mfa_enabled(None, config.values)
+        args.semantic_backend = resolve_semantic_backend(config.values)
+        args.harness_provider = resolve_harness_provider(config.values)
     except ValueError as error:
         log("ERROR", f'Error: {error}')
         return 2
@@ -137,6 +154,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
             MfaRuntime.for_project(config.project_dir)
         except (OSError, ValueError) as error:
             log("ERROR", f'Error: MFA preflight failed: {error}')
+            return 2
+    if getattr(args, "semantic_backend", "api") == "harness" and not args.skip_translate:
+        from .harness import preflight_harness
+
+        try:
+            preflight_harness(config)
+        except (OSError, ValueError) as error:
+            log("ERROR", f'Error: harness preflight failed: {error}')
             return 2
     if args.skip_download:
         if not args.video:

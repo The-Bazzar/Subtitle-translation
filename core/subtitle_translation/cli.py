@@ -164,6 +164,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from . import mfa_setup
 
         return _normalize_result(mfa_setup.main(command_args))
+    if command == "_harness-tool":
+        from .harness import arbiter
+
+        return _normalize_result(arbiter.main(command_args))
     build_parser().error(f"unsupported command: {command}")
     return 2
 

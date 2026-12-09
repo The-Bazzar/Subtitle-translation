@@ -30,7 +30,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "core"}
-packages = ["subtitle_translation", "subtitle_translation.examples"]
+packages = ["subtitle_translation", "subtitle_translation.examples", "subtitle_translation.harness"]
 py-modules = [
     "batch",
     "batch_cache",
