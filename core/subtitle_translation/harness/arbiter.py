@@ -7,7 +7,6 @@ import copy
 import json
 import os
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -27,7 +26,7 @@ from ..source_review import (
     validate_review,
 )
 from .adapter import HARNESS_SPLIT_VERSION, HARNESS_WHOLE_VERSION
-from .bundle import JOB_MANIFEST_NAME, verify_input_integrity
+from .bundle import verify_input_integrity
 
 
 MAX_REPORTED_ERRORS = 30

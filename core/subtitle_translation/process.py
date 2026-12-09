@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -39,13 +40,11 @@ def _pump_stream(
                     line_callback(text_line)
                 except Exception as error:
                     log("DEBUG", f"Managed process stream callback error: {type(error).__name__}")
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as error:
+        log("DEBUG", f"Managed process stream pump ended: {type(error).__name__}")
     finally:
-        try:
+        with contextlib.suppress(OSError):
             pipe.close()
-        except OSError:
-            pass
 
 
 def run_command(

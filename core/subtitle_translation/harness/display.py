@@ -275,5 +275,5 @@ class HarnessStreamDisplay:
         )
         try:
             atomic_write_text(self.trace_path, "\n".join(self._trace_lines).strip() + "\n")
-        except OSError:
-            pass
+        except OSError as error:
+            log("DEBUG", f"Failed to write harness trace archive: {type(error).__name__}", stage="harness")
