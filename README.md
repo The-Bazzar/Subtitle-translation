@@ -87,7 +87,7 @@ download -> prepare-video -> WhisperX (.json)
 ```
 
 - Harness 运行于 `.asr_work/harness_jobs/<id>/<uuid>/` 隔离目录，输入快照不含时间戳且受 SHA-256 防篡改校验，子进程自动剥离无关第三方 API Key。
-- 首期 `antigravity` 通过临时会话 `--settings` 仅放行 `out/**` 写入与两个确定性校验门禁；若门禁未通过，最多支持 2 轮 `--resume` 定向修复；失败直接报错，绝不静默回退到直连 API。
+- 三大厂商均通过隔离沙盒权限收敛运行（`antigravity` 使用临时 `--settings` 仅放行 `out/**` 与双门禁；`codex` / `deepseek` 默认 `workspace-write`，并分别支持高级手写覆盖 `CODEX_SANDBOX_MODE` / `DSH_PERMISSION_MODE`）；若门禁未通过，最多支持 2 轮会话续修；失败直接报错，绝不静默回退到直连 API。
 - 设为 `MFA_ENABLED=0` 时，Harness 交付结果同样可直接走本地 WhisperX 词轴投影，兼容多语言源文。
 
 ### 🔌 路径 B：直连 API 模式（`SEMANTIC_BACKEND=api`，默认）
@@ -169,7 +169,7 @@ subtitle-translation setup-mfa --distribution Debian
 
 自动测试全量 mock 网络、LLM、yt-dlp、ffmpeg、WhisperX、MFA 与 Harness（真实媒体、安装矩阵与模型质量单独验收）。
 
-- 🆕 [v3.0.0 发布说明](docs/releases/v3.0.0.md) · [AI Harness 语义子工作流设计](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)
+- 🆕 [v3.1.0 发布说明](docs/releases/v3.1.0.md) · [v3.0.0](docs/releases/v3.0.0.md) · [AI Harness 语义子工作流设计](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)
 - 📜 [迁移说明 (MIGRATION)](MIGRATION.md) · [v2.1.3](docs/releases/v2.1.3.md) · [v2.1.2](docs/releases/v2.1.2.md) · [v2.1.1](docs/releases/v2.1.1.md)
 - 🧭 [CLI 与环境配置](docs/cli-and-env.md) · [MFA 安装配置](docs/mfa-installation-preferences.md) · [运行日志](docs/logging.md)
 - 🏛️ [技术与协作约束 (AGENTS)](AGENTS.md) · [协作纪律 (DISCIPLINE)](DISCIPLINE.md) · [2.1 架构基线](docs/v2.1-architecture.md) · [Python CLI 设计不变量](docs/superpowers/specs/2026-08-21-python-cli-rewrite-design.md)

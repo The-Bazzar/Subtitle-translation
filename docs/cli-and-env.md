@@ -67,6 +67,7 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 |---|---|---|
 | `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH` / `CODEX_PATH` / `DSH_PATH` | 系统 `PATH` | 显式覆盖可执行文件路径（跨平台单名，不再拆 `_WIN`/`_LINUX`） |
 | `DSH_PERMISSION_MODE` | `workspace-write` | DeepSeek Harness 权限预设：`workspace-write`（默认；Windows 下自动为隔离 `job_dir` 补齐当前用户完全控制 ACE）或 `danger-full-access`（仅非 NTFS / 无法启用 ACL 沙箱时显式开启） |
+| `CODEX_SANDBOX_MODE` | `workspace-write` | OpenAI Codex 沙箱预设：`workspace-write`（默认；保留用户 `~/.codex/config.toml` 的 `[windows] sandbox` 与默认模型设置，并在工作区写模式下开启联网）或 `danger-full-access`（仅当工作目录位于 Windows 个人配置目录受限路径、非 NTFS 卷或受限容器时显式开启） |
 | `WHISPER_ALIGN_MODEL` | 留空（按语言自动） | 自定义 WhisperX 对齐模型（如 `facebook/mms-1b-fl102`） |
 | `TORCH_BACKEND` | `auto` | `setup` 安装及设备回退后端（`auto` / `cuda128` / `cpu`） |
 | `TRANSLATE_BATCH_SIZE` | `20` | 每次整句翻译请求的句段数（须为正整数） |

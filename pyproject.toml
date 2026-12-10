@@ -1,6 +1,6 @@
 [project]
 name = "subtitle-translation"
-version = "3.0.0"
+version = "3.1.0"
 description = "JSON-first WhisperX subtitle translation pipeline"
 requires-python = ">=3.10,<3.14"
 dependencies = [

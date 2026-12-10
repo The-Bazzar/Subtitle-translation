@@ -193,7 +193,19 @@ class CodexAdapterTests(unittest.TestCase):
 
             seen_calls = []
 
-            def fake_run(cmd, *, cwd, env, label, timeout, stdout_path, stderr_path, on_stdout_line=None, stdin_text=None):
+            def fake_run(
+                cmd,
+                *,
+                cwd,
+                env,
+                label,
+                timeout,
+                stdout_path,
+                stderr_path,
+                on_stdout_line=None,
+                on_stderr_line=None,
+                stdin_text=None,
+            ):
                 seen_calls.append((list(cmd), stdin_text))
                 if on_stdout_line is not None:
                     on_stdout_line(json.dumps({"type": "thread.started", "thread_id": "tid-42"}))
@@ -209,11 +221,113 @@ class CodexAdapterTests(unittest.TestCase):
             resume_argv, resume_stdin = seen_calls[1]
             self.assertEqual(initial_stdin, "initial prompt")
             self.assertEqual(resume_stdin, "repair prompt")
+            self.assertNotIn("--ignore-user-config", initial_argv)
+            self.assertNotIn("--ignore-user-config", resume_argv)
             self.assertIn("-C", initial_argv)
+            self.assertIn("workspace-write", initial_argv)
+            self.assertIn("sandbox_workspace_write.network_access=true", initial_argv)
             self.assertEqual(initial_argv[-1], "-")
             self.assertEqual(resume_argv[1:3], ["exec", "resume"])
             self.assertNotIn("-C", resume_argv)
             self.assertEqual(resume_argv[-2:], ["tid-42", "-"])
+
+    def test_codex_sandbox_mode_override_and_validation(self):
+        adapter = CodexAdapter()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_exe = root / "codex.cmd"
+            fake_exe.write_text("", encoding="utf-8")
+            job_dir = root / "job_sb"
+            (job_dir / "out").mkdir(parents=True)
+
+            with self.assertRaises(ValueError):
+                adapter.preflight(ProjectConfig(root, {"CODEX_PATH": str(fake_exe), "CODEX_SANDBOX_MODE": "invalid"}))
+
+            cfg = ProjectConfig(
+                root,
+                {
+                    "CODEX_PATH": str(fake_exe),
+                    "CODEX_SANDBOX_MODE": "danger-full-access",
+                },
+            )
+            captured_cmds: list[list[str]] = []
+
+            def fake_run(cmd, **kwargs):
+                captured_cmds.append(list(cmd))
+                return CommandResult(tuple(cmd), 0)
+
+            with patch("subtitle_translation.harness.codex.run_command", side_effect=fake_run):
+                adapter.run_job(job_dir, "prompt", cfg)
+                adapter.run_job(job_dir, "resume", cfg, resume_conversation_id="tid-9")
+
+            init_cmd, resume_cmd = captured_cmds
+            self.assertIn("--sandbox", init_cmd)
+            self.assertEqual(init_cmd[init_cmd.index("--sandbox") + 1], "danger-full-access")
+            self.assertIn('sandbox_mode="danger-full-access"', init_cmd)
+            self.assertNotIn("sandbox_workspace_write.network_access=true", init_cmd)
+            self.assertIn('sandbox_mode="danger-full-access"', resume_cmd)
+            self.assertNotIn("--sandbox", resume_cmd)
+
+    def test_consumer_parses_v0155_web_search_reasoning_errors_and_stderr_denials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job_dir = Path(tmp) / "codex_err"
+            (job_dir / "out").mkdir(parents=True)
+            display = HarnessStreamDisplay("codex", job_dir)
+            consumer = CodexStreamConsumer(display=display, model="gpt-5.6-luna")
+
+            emitted: list[tuple[str, str]] = []
+            with patch("subtitle_translation.harness.display.log", side_effect=lambda lvl, msg, **kw: emitted.append((lvl, msg))):
+                consumer.feed_line(json.dumps({"type": "thread.started", "thread_id": "01a26032-a793-7f01-807d-03defcf33a3b"}))
+                consumer.feed_line(json.dumps({
+                    "type": "item.started",
+                    "item": {"id": "exec-1", "type": "web_search", "query": "", "action": {"type": "other"}},
+                }))
+                consumer.feed_line(json.dumps({
+                    "type": "item.completed",
+                    "item": {
+                        "id": "exec-1",
+                        "type": "web_search",
+                        "query": "",
+                        "action": {"type": "search", "query": "Dune official Chinese title"},
+                    },
+                }))
+                consumer.feed_line(json.dumps({
+                    "type": "item.completed",
+                    "item": {
+                        "id": "r_2",
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": "Checking term consistency."}],
+                    },
+                }))
+                nested_err = json.dumps({
+                    "type": "error",
+                    "status": 400,
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "The 'gpt-6-astra' model is not supported.",
+                        "code": "model_not_found",
+                    },
+                })
+                consumer.feed_line(json.dumps({"type": "error", "message": nested_err}))
+                consumer.feed_line(json.dumps({"type": "turn.failed", "error": {"message": nested_err}}))
+                consumer.feed_stderr_line('CreateProcess { message: "Rejected(pwsh.exe blocked by policy)" }')
+
+            parsed = consumer.to_dict()
+            info_msgs = [msg for lvl, msg in emitted if lvl == "INFO"]
+            warn_msgs = [msg for lvl, msg in emitted if lvl == "WARNING"]
+
+            self.assertFalse(any("[Search] querying:" in m for m in info_msgs))
+            self.assertTrue(any("[Search] completed" in m and "Dune official Chinese title" in m for m in info_msgs))
+            self.assertTrue(any("[Think] Checking term consistency." in m for m in info_msgs))
+
+            # Nested JSON unpacked cleanly and deduplicated across error + turn.failed
+            model_errs = [m for m in warn_msgs if "HTTP 400 (model_not_found): The 'gpt-6-astra' model is not supported." in m]
+            self.assertEqual(len(model_errs), 1)
+
+            # Stderr policy rejection captured in denied_actions and warnings
+            self.assertEqual(len(parsed["denied_actions"]), 1)
+            self.assertEqual(parsed["denied_actions"][0]["action"], "codex_stderr")
+            self.assertTrue(any("[ToolError] codex_policy" in m for m in warn_msgs))
 
     def test_managed_process_feeds_multiline_utf8_stdin(self):
         with tempfile.TemporaryDirectory() as tmp:
