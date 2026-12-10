@@ -161,14 +161,21 @@ def ensure_windows_dsh_workspace_acl(job_dir: Path) -> bool:
     return True
 
 
-def probe_dsh_headless_flags(launcher: list[str], env: dict[str, str]) -> frozenset[str]:
-    """Inspect `dsh --profile headless --help` to discover options supported by this dsh version."""
+def probe_dsh_headless_capabilities(launcher: list[str], env: dict[str, str]) -> tuple[frozenset[str], bool]:
+    """Inspect `dsh --profile headless --help` to discover supported flags and stdin support."""
     help_res = capture_command([*launcher, "--profile", "headless", "--help"], env=env, timeout=15)
     combined = f"{help_res.stdout}\n{help_res.stderr}"
     discovered = frozenset(_FLAG_PATTERN.findall(combined))
     if discovered:
-        return discovered
-    return _DEFAULT_HEADLESS_FLAGS
+        supports_stdin = "stdin" in combined.lower()
+        return discovered, supports_stdin
+    return _DEFAULT_HEADLESS_FLAGS, True
+
+
+def probe_dsh_headless_flags(launcher: list[str], env: dict[str, str]) -> frozenset[str]:
+    """Inspect `dsh --profile headless --help` to discover options supported by this dsh version."""
+    flags, _ = probe_dsh_headless_capabilities(launcher, env)
+    return flags
 
 
 def build_dsh_model_patch_yaml(model: str = "", effort: str = "") -> str:
@@ -645,6 +652,8 @@ def build_dsh_headless_command(
     model: str = "",
     patch_path: Path | None = None,
     permission_mode: str = "workspace-write",
+    prompt: str = "",
+    supports_stdin: bool = True,
 ) -> tuple[list[str], bool]:
     """Construct a version-safe `dsh --profile headless` argv from discovered flags.
 
@@ -653,6 +662,8 @@ def build_dsh_headless_command(
     - `--session-id` in `dsh-headless` ONLY adopts an existing persisted session
       (passing a non-existent ID on the initial run is a fatal error), so it is
       emitted strictly when `resume_session_id` is provided.
+    - Older `dsh` versions (e.g. 0.1.0-rc.7) require the task as a positional arg
+      rather than reading non-TTY stdin.
     """
     command: list[str] = [*launcher, "--profile", "headless"]
     if patch_path is not None:
@@ -672,6 +683,9 @@ def build_dsh_headless_command(
 
     if model and "--model" in supported_flags:
         command.extend(["--model", model])
+
+    if not supports_stdin and prompt:
+        command.append(prompt)
 
     return command, supports_session
 
@@ -742,7 +756,7 @@ class DeepSeekHarnessAdapter:
         if permission_mode == "workspace-write":
             ensure_windows_dsh_workspace_acl(job_dir)
 
-        supported_flags = probe_dsh_headless_flags(launcher, env)
+        supported_flags, supports_stdin = probe_dsh_headless_capabilities(launcher, env)
         attempt_tag = f"resume_{int(time.time() * 1000)}" if resume_conversation_id else "initial"
         stream_path = job_dir / f"dsh_stream_{attempt_tag}.jsonl"
         stderr_path = job_dir / f"dsh_stderr_{attempt_tag}.log"
@@ -762,6 +776,8 @@ class DeepSeekHarnessAdapter:
             model=model,
             patch_path=patch_path,
             permission_mode=permission_mode,
+            prompt=prompt,
+            supports_stdin=supports_stdin,
         )
 
         display = HarnessStreamDisplay(self.provider, job_dir, trace_filename=trace_filename)
@@ -783,7 +799,7 @@ class DeepSeekHarnessAdapter:
             stderr_path=stderr_path,
             on_stdout_line=consumer.feed_line,
             on_stderr_line=consumer.feed_stderr_line,
-            stdin_text=prompt,
+            stdin_text=(prompt if supports_stdin else None),
         )
         elapsed = time.monotonic() - started
         if admission_guard:

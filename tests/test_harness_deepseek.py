@@ -290,7 +290,10 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
                     )
                 return CommandResult(tuple(cmd), 0)
 
-            help_text = "Options:\n  --json\n  --session-id <id>\n  --permission-mode <preset>\n"
+            help_text = (
+                "Arguments:\n  task  the task text; `-` reads stdin\n"
+                "Options:\n  --json\n  --session-id <id>\n  --permission-mode <preset>\n"
+            )
             with patch(
                 "subtitle_translation.harness.deepseek.capture_command",
                 return_value=CommandResult((), 0, help_text, ""),
@@ -323,6 +326,52 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
             self.assertEqual(resume_res.conversation_id, "session-11223344-5566")
             self.assertIn("--session-id", calls[1]["cmd"])
             self.assertIn("session-11223344-5566", calls[1]["cmd"])
+
+    def test_older_dsh_without_stdin_passes_prompt_as_positional_arg(self):
+        adapter = DeepSeekHarnessAdapter()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_exe = root / "dsh"
+            fake_exe.write_text("", encoding="utf-8")
+            job_dir = root / "job_old_dsh"
+            (job_dir / "out").mkdir(parents=True)
+            cfg = ProjectConfig(
+                root,
+                {
+                    "DSH_PATH_WIN": str(fake_exe),
+                    "DSH_PATH_LINUX": str(fake_exe),
+                    "DEEPSEEK_API_KEY": "sk-real-ds",
+                },
+            )
+            legacy_help = (
+                "Usage: dsh --profile headless [options] [task...]\n"
+                "Arguments:\n  task        the task text; multiple words are joined by spaces\n"
+                "Options:\n  -h, --help  show this help\n"
+            )
+            captured = {}
+
+            def fake_run(cmd, *, stdin_text=None, on_stdout_line=None, **kwargs):
+                captured["cmd"] = list(cmd)
+                captured["stdin"] = stdin_text
+                if on_stdout_line is not None:
+                    on_stdout_line("legacy plain output")
+                return CommandResult(tuple(cmd), 0)
+
+            with patch(
+                "subtitle_translation.harness.deepseek.capture_command",
+                return_value=CommandResult((), 0, legacy_help, ""),
+            ), patch(
+                "subtitle_translation.harness.deepseek.ensure_windows_dsh_workspace_acl",
+                return_value=True,
+            ), patch("subtitle_translation.harness.deepseek.run_command", side_effect=fake_run):
+                res = adapter.run_job(job_dir, "Read TASK.md and run.", cfg)
+
+            self.assertEqual(res.final_response, "legacy plain output")
+            self.assertEqual(captured["cmd"][-1], "Read TASK.md and run.")
+            self.assertIsNone(captured["stdin"])
+            self.assertNotIn("--json", captured["cmd"])
+            self.assertNotIn("--permission-mode", captured["cmd"])
+            self.assertNotIn("--session-id", captured["cmd"])
 
     def test_ensure_windows_dsh_workspace_acl_grants_current_user_sid_full_control(self):
         with tempfile.TemporaryDirectory() as tmp:

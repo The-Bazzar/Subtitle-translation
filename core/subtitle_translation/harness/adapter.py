@@ -57,14 +57,14 @@ def is_placeholder_api_key(value: str | None) -> bool:
 
 def normalize_cli_command(executable: str) -> list[str]:
     """Wrap Windows .ps1 shims safely or prefer sibling .cmd/.exe wrappers for subprocess."""
-    path = Path(executable)
-    if os.name == "nt" and path.suffix.lower() == ".ps1":
+    stem, suffix = os.path.splitext(executable)
+    if os.name == "nt" and suffix.lower() == ".ps1":
         for ext in (".cmd", ".exe", ".bat"):
-            sibling = path.with_suffix(ext)
-            if sibling.is_file():
-                return [str(sibling.resolve())]
+            sibling = f"{stem}{ext}"
+            if os.path.isfile(sibling):
+                return [os.path.realpath(sibling)]
         pwsh = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
-        return [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(path)]
+        return [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", executable]
     return [executable]
 
 
