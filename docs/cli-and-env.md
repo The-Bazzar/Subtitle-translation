@@ -48,7 +48,7 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 | `MFA_ENABLED` | 模板 `1` | 默认常开翻译后窗口化 MFA（仅英文源文，需先 `setup-mfa`）；`0` 为 ASR 词轴兼容模式 |
 | `SOURCE_LANG` / `TARGET_LANG` | 留空 / `zh` | 源/目标语言（ISO 代码或语言名），输出后缀规范为 ISO 639 |
 | `SEMANTIC_BACKEND` | `api` | `api` 直连 LLM API，`harness` 将术语/审阅/翻译/断句/简介委派给外部 AI Harness |
-| `HARNESS_PROVIDER` | `antigravity` | AI Harness 厂商（当前支持 `antigravity`，需已安装并登录 `agy` CLI） |
+| `HARNESS_PROVIDER` | `antigravity` | AI Harness 厂商：`antigravity`（`agy`）、`codex`（OpenAI `codex`）或 `deepseek`（`dsh`） |
 | `HARNESS_MODEL` / `HARNESS_EFFORT` | 留空 | 传给 Harness 的模型 slug 与推理强度 |
 | `TRANSLATE_PROVIDER` / `TRANSLATE_MODEL` | `deepseek` / `deepseek-v4-pro` | 直连 API 翻译模型 |
 | `SPLIT_ENABLED` | `1` | 整句翻译后独立 split 请求语义分段，`0` 保留整句 |
@@ -65,7 +65,8 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 
 | 配置 | 内置默认值 | 作用 |
 |---|---|---|
-| `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH` | 系统 `PATH` | 显式覆盖可执行文件路径（跨平台单名，不再拆 `_WIN`/`_LINUX`） |
+| `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH` / `CODEX_PATH` / `DSH_PATH` | 系统 `PATH` | 显式覆盖可执行文件路径（跨平台单名，不再拆 `_WIN`/`_LINUX`） |
+| `DSH_PERMISSION_MODE` | `workspace-write` | DeepSeek Harness 权限预设：`workspace-write`（默认；Windows 下自动为隔离 `job_dir` 补齐当前用户完全控制 ACE）或 `danger-full-access`（仅非 NTFS / 无法启用 ACL 沙箱时显式开启） |
 | `WHISPER_ALIGN_MODEL` | 留空（按语言自动） | 自定义 WhisperX 对齐模型（如 `facebook/mms-1b-fl102`） |
 | `TORCH_BACKEND` | `auto` | `setup` 安装及设备回退后端（`auto` / `cuda128` / `cpu`） |
 | `TRANSLATE_BATCH_SIZE` | `20` | 每次整句翻译请求的句段数（须为正整数） |
@@ -87,7 +88,7 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 
 以下参数在当前版本中已无有效场景，已从代码、脚本与模板中彻底删除：
 - `PYTHON_PATH_WIN` / `PYTHON_PATH_LINUX`、`WHISPERX_PATH_WIN` / `WHISPERX_PATH_LINUX`（统一由项目 `.venv` 或 `PATH` 解析）
-- 双系统后缀 `FFMPEG_PATH_WIN/LINUX`、`YTDLP_PATH_WIN/LINUX`、`AGY_PATH_WIN/LINUX`（统一为单名 `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH`）
+- 双系统后缀 `FFMPEG_PATH_WIN/LINUX`、`YTDLP_PATH_WIN/LINUX`、`AGY_PATH_WIN/LINUX`、`CODEX_PATH_WIN/LINUX`、`DSH_PATH_WIN/LINUX`（统一为单名 `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH` / `CODEX_PATH` / `DSH_PATH`）
 - `BURN_BACKEND`、`MPV_PATH_WIN/LINUX`、`BURN_OVC`、`BURN_OAC`、`BURN_EXTRA_ARGS_JSON`（硬压已固化为 `ffmpeg + H.265 [hevc_nvenc/libx265] + Opus [libopus]`）
 - `EMBEDDING_STORE`（仅支持 `chroma`）、`OLLAMA_API_KEY`（本地 `llama` 默认内置 `"ollama"`）
 - `FORCE_REBUILD`（显式 `translate` / `--only-glossary` 已默认重建）、`GLOSSARY_REUSE`（改为 `batch` 内部参数传递）

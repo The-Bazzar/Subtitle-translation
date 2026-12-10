@@ -81,21 +81,22 @@ Harness 退出后，本地主进程独立重跑 `input/` 哈希校验与完整�
 - `bundle.py`：隔离工作区生成、`TASK.md` 渲染、`input/` 清单哈希与长句分片写出。
 - `arbiter.py`：`commit-review` / `verify-bundle` 实现、最终不可信复验、快照与 `pending` 检查点导入、元数据写入。
 - `runner.py`：顶层编排、有界续修、`admission_guard` 与 `project_logging` 集成。
-- `antigravity.py`（首期）：`AntigravityAdapter`（`agy` 探测、`agy usage` preflight、临时 `--settings`、`stream-json` 解析、`--resume`）。
-- `codex.py` / `deepseek.py`（二期）：基于同一 `HarnessAdapter` 接入 `codex exec` 与 `dsh --profile headless`。
+- `antigravity.py`：`AntigravityAdapter`（`agy` 探测、`agy usage` preflight、临时 `--settings`、`stream-json` 解析、`--resume`）。
+- `codex.py`：`CodexAdapter`（`codex` 探测、`codex login status` / `OPENAI_API_KEY` preflight、`codex exec --sandbox workspace-write --json` + `stdin` 传参、`codex exec resume` 续修与实时 JSONL 流映射）。
+- `deepseek.py`：`DeepSeekHarnessAdapter`（`dsh` 探测、`DEEPSEEK_API_KEY` / `~/.dsh` preflight、`dsh --profile headless --help` 能力探测、`--permission-mode workspace-write` + 可选 `agent-default-model` `--patch`、首次运行省略 `--session-id` / 续修传入已持久化 `sessionId`、`--json` 与 `stderr` `dsh: reasoning:` 双流映射）。
 
 ### 4.2 `.env` 配置项（不新增 CLI 开关）
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
 | `SEMANTIC_BACKEND` | `api` | `api`（默认保持现有行为）或 `harness` |
-| `HARNESS_PROVIDER` | `antigravity` | `antigravity`（首期），后续支持 `codex` / `deepseek` |
+| `HARNESS_PROVIDER` | `antigravity` | `antigravity`、`codex` 或 `deepseek` |
 | `HARNESS_MODEL` | *(空)* | 传给 Harness 的模型 slug，留空用默认模型 |
 | `HARNESS_EFFORT` | *(空)* | 推理强度（`low`/`medium`/`high`/`xhigh`） |
 | `HARNESS_TIMEOUT` | `1800` | 单视频总超时（秒），超时按 `process.py` 强杀进程树返回 `124` |
 | `HARNESS_SENTENCE_PART_SIZE` | `100` | `commit-review` 待译分片句数上限 |
 | `HARNESS_MAX_CONCURRENCY` | `1` | Batch 中 Harness 最大并发数，避免触发账号限流 |
-| `AGY_PATH_WIN` / `AGY_PATH_LINUX` | *(空)* | 显式覆盖 `agy` 可执行路径 |
+| `AGY_PATH_*` / `CODEX_PATH_*` / `DSH_PATH_*` | *(空)* | 显式覆盖 `agy`、`codex`、`dsh` 可执行路径（`_WIN` / `_LINUX`） |
 
 ### 4.3 缓存、Batch 与 D1–D12 合规
 

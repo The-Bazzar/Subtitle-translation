@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,8 @@ HARNESS_REVIEW_POLICY = "harness-source-review-v1"
 SENSITIVE_ENV_KEYS = frozenset(
     {
         "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "CODEX_ACCESS_TOKEN",
         "DEEPSEEK_API_KEY",
         "GEMINI_API_KEY",
         "OPENROUTER_API_KEY",
@@ -30,20 +33,59 @@ SENSITIVE_ENV_KEYS = frozenset(
     }
 )
 
+_PLACEHOLDER_SECRET_VALUES = frozenset(
+    {
+        "",
+        "xxx",
+        "sk-xxx",
+        "sk-or-v1-xxx",
+        "tvly-xxx",
+        "ollama",
+        "your_api_key_here",
+        "changeme",
+    }
+)
+
+
+def is_placeholder_api_key(value: str | None) -> bool:
+    """Return True when an API key value is empty or an example template placeholder."""
+    cleaned = (value or "").strip()
+    if cleaned.lower() in _PLACEHOLDER_SECRET_VALUES:
+        return True
+    return cleaned.lower().endswith("-xxx")
+
+
+def normalize_cli_command(executable: str) -> list[str]:
+    """Wrap Windows .ps1 shims safely or prefer sibling .cmd/.exe wrappers for subprocess."""
+    stem, suffix = os.path.splitext(executable)
+    if os.name == "nt" and suffix.lower() == ".ps1":
+        for ext in (".cmd", ".exe", ".bat"):
+            sibling = f"{stem}{ext}"
+            if os.path.isfile(sibling):
+                return [os.path.realpath(sibling)]
+        pwsh = shutil.which("pwsh") or shutil.which("powershell") or "pwsh"
+        return [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", executable]
+    return [executable]
+
 
 def sanitized_subprocess_env(
     base_env: Mapping[str, str] | None = None,
     *,
     preserve_keys: Sequence[str] = (),
 ) -> dict[str, str]:
-    """Return a subprocess environment with unrelated API keys stripped."""
-    source = os.environ if base_env is None else base_env
+    """Return a subprocess environment with unrelated or placeholder API keys stripped."""
+    merged = dict(os.environ)
+    if base_env is not None:
+        merged.update(base_env)
+    source = os.environ if base_env is None else merged
     preserved = {key.upper() for key in preserve_keys}
     cleaned: dict[str, str] = {}
     for key, value in source.items():
         upper = key.upper()
-        if upper not in preserved and (upper in SENSITIVE_ENV_KEYS or upper.endswith("_API_KEY")):
-            continue
+        is_secret = upper in SENSITIVE_ENV_KEYS or upper.endswith("_API_KEY")
+        if is_secret:
+            if upper not in preserved or is_placeholder_api_key(value):
+                continue
         cleaned[key] = value
     return cleaned
 
