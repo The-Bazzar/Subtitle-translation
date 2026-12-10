@@ -84,7 +84,10 @@ class HarnessStreamDisplay:
 
     def on_start(self, *, model: str = "", conversation_id: str = "", resumed: bool = False) -> None:
         mode = "Resume" if resumed else "Start"
-        short_id = conversation_id[:8] if conversation_id else "-"
+        if conversation_id.startswith("session-") and len(conversation_id) > 8:
+            short_id = conversation_id[:16]
+        else:
+            short_id = conversation_id[:8] if conversation_id else "-"
         model_label = model or "default"
         self._emit("INFO", f"[{mode}] provider={self.provider} model={model_label} session={short_id}")
         self._trace_lines.append(

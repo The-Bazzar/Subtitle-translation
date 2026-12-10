@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Callable
 
-from ..artifacts import atomic_write_text
 from ..config import ProjectConfig
 from ..process import capture_command, run_command
 from .adapter import (
@@ -20,19 +19,28 @@ from .adapter import (
     normalize_cli_command,
     sanitized_subprocess_env,
 )
+from .bundle import atomic_write_text
 from .display import HarnessStreamDisplay
 
 
 VALID_DSH_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
-_DSH_PRESERVED_KEYS = ("DEEPSEEK_API_KEY",)
+_DSH_PRESERVED_KEYS = ("DEEPSEEK_API_KEY", "DSH_HOME")
+_DEFAULT_HEADLESS_FLAGS = frozenset({"--json", "--session-id", "--permission-mode"})
+_FLAG_PATTERN = re.compile(r"--[a-z0-9][a-z0-9-]*")
+_APPLY_PATCH_TARGET_RE = re.compile(r"^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s+(.+?)\s*$", re.MULTILINE)
+
 _SHELL_TOOL_NAMES = frozenset(
     {"bash", "shell", "sh", "pwsh", "powershell", "cmd", "terminal", "exec", "run_command", "command"}
 )
 _WRITE_TOOL_NAMES = frozenset(
     {"write", "edit", "write_file", "write_to_file", "edit_file", "fs_write", "create_file", "patch", "apply_patch"}
 )
-_SEARCH_TOOL_NAMES = frozenset({"web_search", "search", "search_web", "web-search", "internet_search"})
-_READ_TOOL_NAMES = frozenset({"read", "read_file", "view_file", "fs_read", "ls", "list_dir", "grep", "glob", "find"})
+_SEARCH_TOOL_NAMES = frozenset(
+    {"web_search", "web_fetch", "search", "search_web", "web-search", "internet_search"}
+)
+_READ_TOOL_NAMES = frozenset(
+    {"read", "read_image", "read_file", "view_file", "fs_read", "ls", "list_dir", "grep", "glob", "find"}
+)
 _PLAN_TOOL_NAMES = frozenset({"todo", "todo_write", "todos", "plan", "update_steps"})
 
 
@@ -87,26 +95,54 @@ def _has_dsh_credentials(config: ProjectConfig) -> bool:
     return False
 
 
-def build_dsh_patch_yaml(job_dir: Path) -> str:
-    """Build a temporary Cordis patch overlay pinning workspace-write to job_dir."""
-    workspace_posix = job_dir.resolve().as_posix()
-    escaped_root = json.dumps(workspace_posix)
+def probe_dsh_headless_flags(launcher: list[str], env: dict[str, str]) -> frozenset[str]:
+    """Inspect `dsh --profile headless --help` to discover options supported by this dsh version."""
+    help_res = capture_command([*launcher, "--profile", "headless", "--help"], env=env, timeout=15)
+    combined = f"{help_res.stdout}\n{help_res.stderr}"
+    discovered = frozenset(_FLAG_PATTERN.findall(combined))
+    if discovered:
+        return discovered
+    return _DEFAULT_HEADLESS_FLAGS
+
+
+def build_dsh_model_patch_yaml(model: str = "", effort: str = "") -> str:
+    """Build a minimal Cordis patch overlay for `agent-default-model` when model/effort is overridden."""
+    raw_model = model.strip()
+    if "/" in raw_model:
+        provider_id, model_id = raw_model.split("/", 1)
+        provider_id = provider_id.strip() or "deepseek-official"
+        model_id = model_id.strip() or "deepseek-flash"
+    else:
+        provider_id = "deepseek-official"
+        model_id = raw_model or "deepseek-flash"
+
     lines = [
-        "- id: sandbox-policy",
-        "  name: '@deepseek-ai/dsh-sandbox-policy'",
+        "# Temporary Subtitle-translation model override for dsh --profile headless",
+        "- id: agent-default-model",
         "  config:",
-        "    mode: workspace-write",
-        f"    workspaceRoot: {escaped_root}",
+        f"    provider: {json.dumps(provider_id, ensure_ascii=False)}",
+        f"    model: {json.dumps(model_id, ensure_ascii=False)}",
     ]
-    if os.name == "nt":
-        lines.extend(
-            [
-                "- id: bash-sandbox",
-                "  name: '@deepseek-ai/dsh-bash-sandbox'",
-                "  disabled: true",
-            ]
-        )
+    clean_effort = effort.strip().lower()
+    if clean_effort:
+        lines.append(f"    reasoningEffort: {json.dumps(clean_effort, ensure_ascii=False)}")
     return "\n".join(lines) + "\n"
+
+
+def _format_error_field(raw_err: Any) -> str:
+    if raw_err is None:
+        return ""
+    if isinstance(raw_err, str):
+        return raw_err.strip()
+    if isinstance(raw_err, dict):
+        code = str(raw_err.get("code") or "").strip()
+        msg = str(raw_err.get("message") or "").strip()
+        if code and msg:
+            return f"{code}: {msg}"
+        if msg:
+            return msg
+        return json.dumps(raw_err, ensure_ascii=False)
+    return str(raw_err).strip()
 
 
 def _normalize_dsh_tool(raw_name: str, raw_args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -129,9 +165,14 @@ def _normalize_dsh_tool(raw_name: str, raw_args: dict[str, Any]) -> tuple[str, d
             or raw_args.get("target")
             or ""
         )
+        if not path and lower == "apply_patch":
+            patch_body = str(raw_args.get("patch") or raw_args.get("input") or "")
+            match = _APPLY_PATCH_TARGET_RE.search(patch_body)
+            if match:
+                path = match.group(1).strip()
         return "write_file", {"Path": path}
-    if lower in _SEARCH_TOOL_NAMES or "search_web" in lower or "web_search" in lower:
-        query = str(raw_args.get("query") or raw_args.get("q") or "")
+    if lower in _SEARCH_TOOL_NAMES or "search_web" in lower or "web_search" in lower or "web_fetch" in lower:
+        query = str(raw_args.get("query") or raw_args.get("q") or raw_args.get("url") or "")
         return "search_web", {"query": query}
     if lower in _READ_TOOL_NAMES or lower.endswith("/read"):
         path = str(
@@ -164,7 +205,7 @@ def _normalize_dsh_tool(raw_name: str, raw_args: dict[str, Any]) -> tuple[str, d
 
 
 class DeepSeekStreamConsumer:
-    """Parse `dsh --profile headless --json` events plus `dsh: reasoning:` stderr lines."""
+    """Parse `dsh --profile headless --json` events (`json-stream.ts`) plus `dsh: reasoning:` stderr lines."""
 
     def __init__(
         self,
@@ -191,9 +232,11 @@ class DeepSeekStreamConsumer:
         self._started = False
         self._thought_buffer: list[str] = []
         self._text_buffer: list[str] = []
+        self._last_emitted_reply = ""
         self._plain_stdout_lines: list[str] = []
         self._pending_tools: dict[str, tuple[str, dict[str, Any], float]] = {}
         self._turn_index = 0
+        self._step_index = 0
 
     def _ensure_started(self) -> None:
         if self.display is not None and not self._started:
@@ -203,6 +246,16 @@ class DeepSeekStreamConsumer:
                 conversation_id=self.conversation_id,
                 resumed=self.resumed,
             )
+
+    def _emit_reply_once(self, text: str) -> None:
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        self.final_response = cleaned
+        if self.display is not None and cleaned != self._last_emitted_reply:
+            self._ensure_started()
+            self._last_emitted_reply = cleaned
+            self.display.on_reply(cleaned)
 
     def _flush_thought(self) -> None:
         if not self._thought_buffer:
@@ -219,10 +272,54 @@ class DeepSeekStreamConsumer:
         combined = "".join(self._text_buffer).strip()
         self._text_buffer.clear()
         if combined:
-            self.final_response = combined
-            if self.display is not None:
-                self._ensure_started()
-                self.display.on_reply(combined)
+            self._emit_reply_once(combined)
+
+    def _record_usage(self, raw_usage: dict[str, Any], step_label: int) -> None:
+        inp = int(
+            raw_usage.get("inputTokens")
+            or raw_usage.get("input_tokens")
+            or raw_usage.get("prompt_tokens")
+            or 0
+        )
+        out = int(
+            raw_usage.get("outputTokens")
+            or raw_usage.get("output_tokens")
+            or raw_usage.get("completion_tokens")
+            or 0
+        )
+        cached = int(
+            raw_usage.get("cacheReadTokens")
+            or raw_usage.get("cache_read_tokens")
+            or raw_usage.get("prompt_cache_hit_tokens")
+            or raw_usage.get("cache_hit_tokens")
+            or 0
+        )
+        think = int(
+            raw_usage.get("reasoningTokens")
+            or raw_usage.get("thinking_tokens")
+            or raw_usage.get("reasoning_tokens")
+            or 0
+        )
+        total = int(
+            raw_usage.get("totalTokens")
+            or raw_usage.get("total_tokens")
+            or (inp + out)
+        )
+        self.usage["input_tokens"] += inp
+        self.usage["output_tokens"] += out
+        self.usage["cache_read_tokens"] += cached
+        self.usage["thinking_tokens"] += think
+        self.usage["total_tokens"] += total
+        if self.display is not None:
+            self.display.on_step_usage(
+                max(1, step_label),
+                {
+                    "input_tokens": inp,
+                    "output_tokens": out,
+                    "thinking_tokens": think,
+                    "cache_read_tokens": cached,
+                },
+            )
 
     def feed_stderr_line(self, raw_line: str) -> None:
         line = (raw_line or "").rstrip("\r\n")
@@ -264,9 +361,32 @@ class DeepSeekStreamConsumer:
 
         self._ensure_started()
 
-        if etype in {"session/start", "session.started", "init", "turn/start", "turn.started"}:
+        if etype in {"session", "session/start", "session.started", "init", "turn/start", "turn.started"}:
             if "turn" in etype:
                 self._turn_index += 1
+            return
+
+        if etype == "status":
+            phase = str(payload.get("phase") or "").lower()
+            if phase == "turn_start":
+                self._turn_index += 1
+            elif phase == "step_start":
+                self._step_index += 1
+            elif phase == "step_end":
+                self._flush_thought()
+                self._flush_text()
+                raw_usage = payload.get("usage")
+                if isinstance(raw_usage, dict):
+                    step_num = int(payload.get("step") or self._step_index or self._turn_index or 1)
+                    self._record_usage(raw_usage, step_num)
+            elif phase == "turn_end":
+                self._flush_thought()
+                self._flush_text()
+                reason = payload.get("reason")
+                if isinstance(reason, dict) and str(reason.get("kind") or "").lower() == "error":
+                    err_msg = _format_error_field(reason.get("error")) or "dsh turn failed"
+                    if self.display is not None:
+                        self.display.on_tool_finished("dsh_error", {}, state="ERROR", error_message=err_msg)
             return
 
         if etype in {
@@ -282,6 +402,8 @@ class DeepSeekStreamConsumer:
             chunk = str(payload.get("delta") or payload.get("text") or payload.get("content") or "")
             if chunk:
                 self._thought_buffer.append(chunk)
+                if "delta" not in etype and "delta" not in payload:
+                    self._flush_thought()
             return
 
         if etype in {
@@ -295,11 +417,17 @@ class DeepSeekStreamConsumer:
             "final",
         }:
             self._flush_thought()
+            if etype == "final":
+                self._flush_text()
+                final_chunk = str(payload.get("text") or payload.get("content") or "")
+                if final_chunk.strip():
+                    self._emit_reply_once(final_chunk)
+                return
             chunk = str(payload.get("delta") or payload.get("text") or payload.get("content") or "")
             if chunk:
-                if etype in {"agent_message", "assistant_message", "message", "final"} and not payload.get("delta"):
-                    self._text_buffer.append(chunk + "\n")
+                if "delta" not in etype and "delta" not in payload:
                     self._flush_text()
+                    self._emit_reply_once(chunk)
                 else:
                     self._text_buffer.append(chunk)
             return
@@ -341,20 +469,22 @@ class DeepSeekStreamConsumer:
             dur = float(payload.get("duration_seconds") or payload.get("durationMs", 0) / 1000.0 or 0.0)
             if dur <= 0.0 and started_at > 0.0:
                 dur = max(0.0, time.monotonic() - started_at)
-            output_val = payload.get("output") or payload.get("result") or payload.get("stdout") or ""
+            output_val = payload.get("output") if payload.get("output") is not None else payload.get("result")
+            if output_val is None:
+                output_val = payload.get("stdout") or ""
             if isinstance(output_val, (dict, list)):
                 output_str = json.dumps(output_val, ensure_ascii=False)
             else:
                 output_str = str(output_val)
-            is_error = bool(payload.get("isError") or payload.get("error")) or str(payload.get("status") or "").lower() in {
+            status_lower = str(payload.get("status") or "").lower()
+            err_msg = _format_error_field(payload.get("error"))
+            is_error = bool(payload.get("isError") or err_msg) or status_lower in {
                 "error",
                 "failed",
                 "denied",
             }
-            err_msg = str(payload.get("error") or "")
-            if str(payload.get("status") or "").lower() == "denied" or "denied" in err_msg.lower():
+            if status_lower == "denied" or "denied" in err_msg.lower():
                 self.denied_actions.append({"action": norm_name, "message": err_msg or "denied"})
-            # Gate non-zero exit with valid JSON report is handled by display as structured FAILED warning.
             if norm_name == "run_command" and "_harness-tool" in str(norm_params.get("CommandLine") or "") and output_str:
                 state = "DONE"
             else:
@@ -367,7 +497,7 @@ class DeepSeekStreamConsumer:
                     state=state,
                     duration_seconds=dur,
                     output=output_str,
-                    error_message=err_msg,
+                    error_message=err_msg or (output_str if state == "ERROR" else ""),
                 )
             return
 
@@ -381,42 +511,16 @@ class DeepSeekStreamConsumer:
             self._flush_thought()
             self._flush_text()
             resp = payload.get("response") or payload.get("finalText") or payload.get("text")
-            if isinstance(resp, str) and resp.strip() and not self.final_response:
-                self.final_response = resp.strip()
-                if self.display is not None:
-                    self.display.on_reply(self.final_response)
-            raw_usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else None
-            if raw_usage:
-                inp = int(raw_usage.get("input_tokens") or raw_usage.get("prompt_tokens") or 0)
-                out = int(raw_usage.get("output_tokens") or raw_usage.get("completion_tokens") or 0)
-                cached = int(
-                    raw_usage.get("cache_read_tokens")
-                    or raw_usage.get("prompt_cache_hit_tokens")
-                    or raw_usage.get("cache_hit_tokens")
-                    or 0
-                )
-                think = int(raw_usage.get("thinking_tokens") or raw_usage.get("reasoning_tokens") or 0)
-                total = int(raw_usage.get("total_tokens") or (inp + out))
-                self.usage["input_tokens"] += inp
-                self.usage["output_tokens"] += out
-                self.usage["cache_read_tokens"] += cached
-                self.usage["thinking_tokens"] += think
-                self.usage["total_tokens"] += total
-                if self.display is not None:
-                    self.display.on_step_usage(
-                        max(1, self._turn_index),
-                        {
-                            "input_tokens": inp,
-                            "output_tokens": out,
-                            "thinking_tokens": think,
-                            "cache_read_tokens": cached,
-                        },
-                    )
+            if isinstance(resp, str) and resp.strip():
+                self._emit_reply_once(resp)
+            raw_usage = payload.get("usage")
+            if isinstance(raw_usage, dict):
+                self._record_usage(raw_usage, max(1, self._turn_index))
             return
 
         if etype in {"error", "turn/error", "session/error"}:
             self._flush_thought()
-            msg = str(payload.get("message") or payload.get("error") or "dsh error")
+            msg = _format_error_field(payload.get("message") or payload.get("error")) or "dsh error"
             if self.display is not None:
                 self.display.on_tool_finished("dsh_error", {}, state="ERROR", error_message=msg)
 
@@ -426,10 +530,7 @@ class DeepSeekStreamConsumer:
         if not self.final_response and self._plain_stdout_lines:
             plain = "\n".join(self._plain_stdout_lines).strip()
             if plain:
-                self.final_response = plain
-                if self.display is not None:
-                    self._ensure_started()
-                    self.display.on_reply(plain)
+                self._emit_reply_once(plain)
         usage = dict(self.usage) if any(self.usage.values()) else {}
         return {
             "conversation_id": self.conversation_id,
@@ -455,6 +556,44 @@ def parse_deepseek_stream(
     for out_line in stdout_text.splitlines():
         consumer.feed_line(out_line)
     return consumer.finalize()
+
+
+def build_dsh_headless_command(
+    launcher: list[str],
+    supported_flags: frozenset[str],
+    *,
+    resume_session_id: str | None = None,
+    model: str = "",
+    patch_path: Path | None = None,
+) -> tuple[list[str], bool]:
+    """Construct a version-safe `dsh --profile headless` argv from discovered flags.
+
+    Note:
+    - Launcher flags (`--profile`, `--patch`) MUST precede inner headless app flags.
+    - `--session-id` in `dsh-headless` ONLY adopts an existing persisted session
+      (passing a non-existent ID on the initial run is a fatal error), so it is
+      emitted strictly when `resume_session_id` is provided.
+    """
+    command: list[str] = [*launcher, "--profile", "headless"]
+    if patch_path is not None:
+        command.extend(["--patch", str(patch_path)])
+
+    if "--json" in supported_flags:
+        command.append("--json")
+    elif "--jsonl" in supported_flags:
+        command.append("--jsonl")
+
+    if "--permission-mode" in supported_flags:
+        command.extend(["--permission-mode", "workspace-write"])
+
+    supports_session = "--session-id" in supported_flags
+    if supports_session and resume_session_id:
+        command.extend(["--session-id", resume_session_id])
+
+    if model and "--model" in supported_flags:
+        command.extend(["--model", model])
+
+    return command, supports_session
 
 
 class DeepSeekHarnessAdapter:
@@ -515,42 +654,37 @@ class DeepSeekHarnessAdapter:
             admission_guard()
         executable = resolve_dsh_executable(config)
         launcher = normalize_cli_command(executable)
+        env = sanitized_subprocess_env(config.values, preserve_keys=_DSH_PRESERVED_KEYS)
+        env["DSH_PERMISSION_MODE"] = "workspace-write"
 
-        patch_path = job_dir / "dsh_patch.yaml"
-        atomic_write_text(patch_path, build_dsh_patch_yaml(job_dir))
-
-        session_id = resume_conversation_id or str(uuid.uuid4())
+        supported_flags = probe_dsh_headless_flags(launcher, env)
         attempt_tag = f"resume_{int(time.time() * 1000)}" if resume_conversation_id else "initial"
         stream_path = job_dir / f"dsh_stream_{attempt_tag}.jsonl"
         stderr_path = job_dir / f"dsh_stderr_{attempt_tag}.log"
         trace_filename = f"trace_{attempt_tag}.md"
 
         model = config.get("HARNESS_MODEL", "").strip()
-        command: list[str] = [
-            *launcher,
-            "--profile",
-            "headless",
-            "--patch",
-            str(patch_path),
-            "--json",
-            "--mode",
-            "workspace-write",
-            "--session-id",
-            session_id,
-        ]
-        if model:
-            command.extend(["--model", model])
-        command.append("-")
+        effort = config.get("HARNESS_EFFORT", "").strip().lower()
+        patch_path: Path | None = None
+        if (model and "--model" not in supported_flags) or effort:
+            patch_path = job_dir / "dsh_model_patch.yml"
+            atomic_write_text(patch_path, build_dsh_model_patch_yaml(model=model, effort=effort))
+
+        command, supports_session = build_dsh_headless_command(
+            launcher,
+            supported_flags,
+            resume_session_id=resume_conversation_id,
+            model=model,
+            patch_path=patch_path,
+        )
 
         display = HarnessStreamDisplay(self.provider, job_dir, trace_filename=trace_filename)
         consumer = DeepSeekStreamConsumer(
             display=display,
-            session_id=session_id,
+            session_id=resume_conversation_id if (resume_conversation_id and supports_session) else "",
             model=model,
-            resumed=bool(resume_conversation_id),
+            resumed=bool(resume_conversation_id and supports_session),
         )
-        env = sanitized_subprocess_env(config.values, preserve_keys=_DSH_PRESERVED_KEYS)
-        env["DSH_PERMISSION_MODE"] = "workspace-write"
 
         started = time.monotonic()
         result = run_command(
@@ -578,7 +712,7 @@ class DeepSeekHarnessAdapter:
                     stream_text,
                     stderr_text,
                     display=display,
-                    session_id=session_id,
+                    session_id=resume_conversation_id if (resume_conversation_id and supports_session) else "",
                     model=model,
                 )
 
@@ -591,9 +725,14 @@ class DeepSeekHarnessAdapter:
             usage=parsed["usage"],
         )
 
+        if supports_session:
+            effective_session_id = parsed["conversation_id"] or (resume_conversation_id or "")
+        else:
+            effective_session_id = parsed["conversation_id"] or "stateless-repair"
+
         return HarnessRunResult(
             exit_code=result.returncode,
-            conversation_id=parsed["conversation_id"] or session_id,
+            conversation_id=effective_session_id,
             final_response=parsed["final_response"],
             denied_actions=parsed["denied_actions"],
             tool_calls=parsed["tool_calls"],

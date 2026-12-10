@@ -83,7 +83,7 @@ Harness 退出后，本地主进程独立重跑 `input/` 哈希校验与完整�
 - `runner.py`：顶层编排、有界续修、`admission_guard` 与 `project_logging` 集成。
 - `antigravity.py`：`AntigravityAdapter`（`agy` 探测、`agy usage` preflight、临时 `--settings`、`stream-json` 解析、`--resume`）。
 - `codex.py`：`CodexAdapter`（`codex` 探测、`codex login status` / `OPENAI_API_KEY` preflight、`codex exec --sandbox workspace-write --json` + `stdin` 传参、`codex exec resume` 续修与实时 JSONL 流映射）。
-- `deepseek.py`：`DeepSeekHarnessAdapter`（`dsh` 探测、`DEEPSEEK_API_KEY` / `~/.dsh` preflight、临时 Cordis `--patch`、`--profile headless --json --session-id` + `stderr` `dsh: reasoning:` 双流映射）。
+- `deepseek.py`：`DeepSeekHarnessAdapter`（`dsh` 探测、`DEEPSEEK_API_KEY` / `~/.dsh` preflight、`dsh --profile headless --help` 能力探测、`--permission-mode workspace-write` + 可选 `agent-default-model` `--patch`、首次运行省略 `--session-id` / 续修传入已持久化 `sessionId`、`--json` 与 `stderr` `dsh: reasoning:` 双流映射）。
 
 ### 4.2 `.env` 配置项（不新增 CLI 开关）
 
