@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.set_defaults(skip_download=False, skip_whisper=False, skip_scene_detection=False,
                         skip_knowledge=False, skip_translate=False, skip_burn=False,
                         mfa=None, no_proofread=False, no_split=False, dry_run=False,
-                        model="", align_model="", device="", ovc="", ovcopts="", oac="", res="")
+                        model="", align_model="", device="", ovcopts="", res="")
     return parser
 
 
@@ -137,8 +137,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
     args.model = config.get("WHISPER_MODEL", "")
     args.align_model = config.get("WHISPER_ALIGN_MODEL", "")
     args.device = config.get("WHISPER_DEVICE", "")
-    args.ovc, args.ovcopts = config.get("BURN_OVC", ""), config.get("BURN_OVCOPTS", "")
-    args.oac, args.res = config.get("BURN_OAC", ""), config.get("BURN_RES", "")
+    args.ovcopts = config.get("BURN_OVCOPTS", "")
+    args.res = config.get("BURN_RES", "")
     if args.source_lang:
         config = ProjectConfig(config.project_dir, {**config.values, "SOURCE_LANG": args.source_lang}, config.invocation_dir)
     if args.target_lang:
@@ -216,7 +216,7 @@ def _run_project_pipeline(args, config, render_video):
     if args.skip_burn:
         emit_bell("success")
         return 0
-    burn_result = burn_video(render_video, ass_path, config, output=args.output, ovc=args.ovc, ovcopts=args.ovcopts, oac=args.oac, resolution=args.res)
+    burn_result = burn_video(render_video, ass_path, config, output=args.output, ovcopts=args.ovcopts, resolution=args.res)
     if not burn_result.success:
         log("ERROR", f'Error: {burn_result.diagnostics[0]}')
         emit_bell("error")

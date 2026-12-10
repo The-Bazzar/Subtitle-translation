@@ -40,7 +40,7 @@ def canonical_audio(media: Path, config, work: Path, generation: dict, admission
     except (OSError, ValueError, KeyError, wave.Error, EOFError):
         # Recreate canonical audio when the source or cache cannot be verified.
         pass
-    ffmpeg = config.resolve_tool("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg")
+    ffmpeg = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not ffmpeg:
         raise ValueError("ffmpeg is required to prepare MFA audio")
     temporary = root / f".audio.{uuid.uuid4().hex}.wav"

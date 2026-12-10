@@ -29,8 +29,7 @@ _THOUGHT_KEYS = ("thought_delta", "thinking_delta", "reasoning_delta", "thought"
 
 
 def resolve_agy_executable(config: ProjectConfig) -> str:
-    env_key = "AGY_PATH_WIN" if os.name == "nt" else "AGY_PATH_LINUX"
-    configured = config.get(env_key, "").strip()
+    configured = config.get("AGY_PATH", "").strip()
     if configured:
         candidate = Path(configured).expanduser()
         if candidate.is_file():
@@ -38,7 +37,7 @@ def resolve_agy_executable(config: ProjectConfig) -> str:
         resolved = shutil.which(configured)
         if resolved:
             return resolved
-        raise ValueError(f"{env_key} does not point to a valid agy executable: {configured}")
+        raise ValueError(f"AGY_PATH does not point to a valid agy executable: {configured}")
 
     found = shutil.which("agy")
     if found:
@@ -52,7 +51,7 @@ def resolve_agy_executable(config: ProjectConfig) -> str:
                 return str(default_win.resolve())
 
     raise ValueError(
-        "Antigravity CLI (agy) was not found; install agy or set AGY_PATH_WIN / AGY_PATH_LINUX"
+        "Antigravity CLI (agy) was not found; install agy or set AGY_PATH"
     )
 
 

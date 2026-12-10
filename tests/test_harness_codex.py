@@ -140,7 +140,7 @@ class CodexAdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake_exe = Path(tmp) / "codex.cmd"
             fake_exe.write_text("", encoding="utf-8")
-            base_cfg = {"CODEX_PATH_WIN": str(fake_exe), "CODEX_PATH_LINUX": str(fake_exe)}
+            base_cfg = {"CODEX_PATH": str(fake_exe)}
 
             # OAuth login passes
             with patch(
@@ -185,8 +185,7 @@ class CodexAdapterTests(unittest.TestCase):
             cfg = ProjectConfig(
                 root,
                 {
-                    "CODEX_PATH_WIN": str(fake_exe),
-                    "CODEX_PATH_LINUX": str(fake_exe),
+                    "CODEX_PATH": str(fake_exe),
                     "HARNESS_MODEL": "gpt-5-codex",
                     "HARNESS_EFFORT": "high",
                 },

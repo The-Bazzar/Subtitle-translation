@@ -49,8 +49,7 @@ _PLAN_TOOL_NAMES = frozenset({"todo", "todo_write", "todos", "plan", "update_ste
 
 
 def resolve_dsh_executable(config: ProjectConfig) -> str:
-    env_key = "DSH_PATH_WIN" if os.name == "nt" else "DSH_PATH_LINUX"
-    configured = config.get(env_key, "").strip()
+    configured = config.get("DSH_PATH", "").strip()
     if configured:
         candidate = Path(configured).expanduser()
         if candidate.is_file():
@@ -58,7 +57,7 @@ def resolve_dsh_executable(config: ProjectConfig) -> str:
         resolved = shutil.which(configured)
         if resolved:
             return resolved
-        raise ValueError(f"{env_key} does not point to a valid dsh executable: {configured}")
+        raise ValueError(f"DSH_PATH does not point to a valid dsh executable: {configured}")
 
     found = shutil.which("dsh")
     if found:
@@ -79,7 +78,7 @@ def resolve_dsh_executable(config: ProjectConfig) -> str:
                     return str(candidate.resolve())
 
     raise ValueError(
-        "DeepSeek Harness CLI (dsh) was not found; install @deepseek-ai/dsh or set DSH_PATH_WIN / DSH_PATH_LINUX"
+        "DeepSeek Harness CLI (dsh) was not found; install @deepseek-ai/dsh or set DSH_PATH"
     )
 
 

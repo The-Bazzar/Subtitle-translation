@@ -339,7 +339,7 @@ def create_platform_postprocess_runner(
         if env.get(key):
             os.environ[key] = env[key]
 
-    async def invoke_translate(arguments: list[str], stage: str, overrides=None) -> None:
+    async def invoke_translate(arguments: list[str], stage: str, overrides=None, *, reuse_glossary: bool = False) -> None:
         reservation = control.reserve_command(stage) if control is not None else None
         force_token = (
             control.register_force_callback(terminate_active_processes)
@@ -354,9 +354,12 @@ def create_platform_postprocess_runner(
                     token = control.reserve_command("mfa_continuation" if use_mfa else "harness_continuation")
                     control.release_command(token)
                 code = await asyncio.to_thread(translate_srt.main, arguments, admission_guard=admission_guard,
-                                              stage_overrides={**env, **(overrides or {})})
+                                              stage_overrides={**env, **(overrides or {})},
+                                              reuse_glossary=reuse_glossary)
             else:
-                code = await asyncio.to_thread(translate_srt.main, arguments, stage_overrides={**env, **(overrides or {})})
+                code = await asyncio.to_thread(translate_srt.main, arguments,
+                                              stage_overrides={**env, **(overrides or {})},
+                                              reuse_glossary=reuse_glossary)
         finally:
             if control is not None and force_token is not None:
                 control.unregister_force_callback(force_token)
@@ -415,7 +418,8 @@ def create_platform_postprocess_runner(
             await invoke_translate(
                 common + ["--only-glossary"],
                 "glossary",
-                {"MFA_ENABLED": "0", "GLOSSARY_REUSE": "1", "PIPELINE_SKIP_SCENE_DETECTION": "1"},
+                {"MFA_ENABLED": "0", "PIPELINE_SKIP_SCENE_DETECTION": "1"},
+                reuse_glossary=True,
             )
         await invoke_translate(common, "translate", {"MFA_ENABLED": "0", "PIPELINE_SKIP_SCENE_DETECTION": "1", "PIPELINE_SKIP_KNOWLEDGE": "1"})
         if not ass_path.is_file() or ass_path.stat().st_size <= 0:

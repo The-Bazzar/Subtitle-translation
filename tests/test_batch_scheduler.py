@@ -3098,17 +3098,17 @@ class BatchEnvironmentTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             script_dir = pathlib.Path(temp_dir)
             (script_dir / ".env").write_text(
-                "FFMPEG_PATH_WIN=C:\\Dot Env\\ffmpeg.exe\n"
-                "FFMPEG_PATH_LINUX=/dot env/ffmpeg\n",
+                "FFMPEG_PATH=C:\\Dot Env\\ffmpeg.exe\n"
+                "YTDLP_PATH=/dot env/yt-dlp\n",
                 encoding="utf-8",
             )
             env = load_project_environment(
                 script_dir,
-                environ={"FFMPEG_PATH_LINUX": "/process env/ffmpeg"},
+                environ={"YTDLP_PATH": "/process env/yt-dlp"},
             )
 
-        self.assertEqual(env["FFMPEG_PATH_WIN"], "C:\\Dot Env\\ffmpeg.exe")
-        self.assertEqual(env["FFMPEG_PATH_LINUX"], "/process env/ffmpeg")
+        self.assertEqual(env["FFMPEG_PATH"], "C:\\Dot Env\\ffmpeg.exe")
+        self.assertEqual(env["YTDLP_PATH"], "/process env/yt-dlp")
 
 
 class TaskSixSchedulerTests(unittest.IsolatedAsyncioTestCase):

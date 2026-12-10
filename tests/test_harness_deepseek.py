@@ -226,8 +226,7 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
                         ProjectConfig(
                             root,
                             {
-                                "DSH_PATH_WIN": str(fake_exe),
-                                "DSH_PATH_LINUX": str(fake_exe),
+                                "DSH_PATH": str(fake_exe),
                                 "DEEPSEEK_API_KEY": "sk-xxx",
                                 "DSH_HOME": str(empty_dsh_home),
                             },
@@ -238,8 +237,7 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
                     ProjectConfig(
                         root,
                         {
-                            "DSH_PATH_WIN": str(fake_exe),
-                            "DSH_PATH_LINUX": str(fake_exe),
+                            "DSH_PATH": str(fake_exe),
                             "DEEPSEEK_API_KEY": "sk-real-deepseek-key",
                             "DSH_HOME": str(empty_dsh_home),
                         },
@@ -258,8 +256,7 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
             cfg = ProjectConfig(
                 root,
                 {
-                    "DSH_PATH_WIN": str(fake_exe),
-                    "DSH_PATH_LINUX": str(fake_exe),
+                    "DSH_PATH": str(fake_exe),
                     "DEEPSEEK_API_KEY": "sk-real-ds",
                     "OPENAI_API_KEY": "sk-should-be-stripped",
                     "HARNESS_MODEL": "deepseek-reasoner",
@@ -338,8 +335,7 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
             cfg = ProjectConfig(
                 root,
                 {
-                    "DSH_PATH_WIN": str(fake_exe),
-                    "DSH_PATH_LINUX": str(fake_exe),
+                    "DSH_PATH": str(fake_exe),
                     "DEEPSEEK_API_KEY": "sk-real-ds",
                 },
             )

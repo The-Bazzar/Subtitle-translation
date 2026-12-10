@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -66,9 +65,7 @@ def read_original_chapters(directory: str, base: str, ffmpeg_path: str | None = 
         return []
     if ffmpeg_path is None:
         config = ProjectConfig.load()
-        ffmpeg_path = config.resolve_tool(
-            "FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg"
-        )
+        ffmpeg_path = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     ffprobe = _ffprobe_path(ffmpeg_path or "ffmpeg")
     result = capture_command(
         [ffprobe, "-v", "error", "-show_chapters", "-of", "json", str(original)],

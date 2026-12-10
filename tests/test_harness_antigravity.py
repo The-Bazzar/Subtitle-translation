@@ -92,8 +92,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             config = ProjectConfig(
                 Path(tmp),
                 {
-                    "AGY_PATH_WIN": str(fake_exe),
-                    "AGY_PATH_LINUX": str(fake_exe),
+                    "AGY_PATH": str(fake_exe),
                     "HARNESS_MODEL": "gemini-4-neon-high",
                     "HARNESS_EFFORT": "high",
                     "OPENAI_API_KEY": "sk-secret",
@@ -141,8 +140,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             config = ProjectConfig(
                 root,
                 {
-                    "AGY_PATH_WIN": str(fake_exe),
-                    "AGY_PATH_LINUX": str(fake_exe),
+                    "AGY_PATH": str(fake_exe),
                     "HARNESS_MODEL": "gemini-4-carbon-low",
                     "HARNESS_EFFORT": "low",
                 },

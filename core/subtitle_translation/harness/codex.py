@@ -33,8 +33,7 @@ _UNAUTH_HINTS = (
 
 
 def resolve_codex_executable(config: ProjectConfig) -> str:
-    env_key = "CODEX_PATH_WIN" if os.name == "nt" else "CODEX_PATH_LINUX"
-    configured = config.get(env_key, "").strip()
+    configured = config.get("CODEX_PATH", "").strip()
     if configured:
         candidate = Path(configured).expanduser()
         if candidate.is_file():
@@ -42,7 +41,7 @@ def resolve_codex_executable(config: ProjectConfig) -> str:
         resolved = shutil.which(configured)
         if resolved:
             return resolved
-        raise ValueError(f"{env_key} does not point to a valid codex executable: {configured}")
+        raise ValueError(f"CODEX_PATH does not point to a valid codex executable: {configured}")
 
     found = shutil.which("codex")
     if found:
@@ -57,7 +56,7 @@ def resolve_codex_executable(config: ProjectConfig) -> str:
                     return str(candidate.resolve())
 
     raise ValueError(
-        "OpenAI Codex CLI (codex) was not found; install @openai/codex or set CODEX_PATH_WIN / CODEX_PATH_LINUX"
+        "OpenAI Codex CLI (codex) was not found; install @openai/codex or set CODEX_PATH"
     )
 
 

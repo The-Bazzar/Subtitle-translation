@@ -566,7 +566,7 @@ class JsonProtocolTests(unittest.TestCase):
                 "TAVILY_MAX_QUERIES": "4",
                 deprecated_env_key: "0",
             },
-            )
+        )
 
         self.assertEqual(options.tavily_max_queries, 4)
         self.assertTrue(options.use_tool_session())
