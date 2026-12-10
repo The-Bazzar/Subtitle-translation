@@ -22,6 +22,7 @@ from .display import HarnessStreamDisplay
 
 
 VALID_CODEX_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+VALID_CODEX_SANDBOX_MODES = frozenset({"workspace-write", "danger-full-access"})
 _CODEX_PRESERVED_KEYS = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
 _UNAUTH_HINTS = (
     "not logged in",
@@ -66,6 +67,78 @@ def _has_direct_codex_token(config: ProjectConfig) -> bool:
         if val and not is_placeholder_api_key(val):
             return True
     return False
+
+
+def resolve_codex_sandbox_mode(config: ProjectConfig) -> str:
+    raw = config.get("CODEX_SANDBOX_MODE", "").strip().lower()
+    if not raw:
+        return "workspace-write"
+    if raw not in VALID_CODEX_SANDBOX_MODES:
+        raise ValueError(
+            f"CODEX_SANDBOX_MODE must be one of {sorted(VALID_CODEX_SANDBOX_MODES)}, got {raw!r}"
+        )
+    return raw
+
+
+def _format_codex_error_message(raw: Any) -> str:
+    if isinstance(raw, dict):
+        inner = raw.get("error")
+        if isinstance(inner, dict):
+            msg = str(inner.get("message") or "").strip()
+            code = str(inner.get("code") or inner.get("type") or "").strip()
+            status = raw.get("status")
+            if msg:
+                prefix = f"HTTP {status}" if status is not None else ""
+                if code:
+                    prefix = f"{prefix} ({code})".strip()
+                return f"{prefix}: {msg}" if prefix else msg
+        msg = str(raw.get("message") or "").strip()
+        if msg:
+            return _format_codex_error_message(msg)
+        return str(raw)
+
+    text = str(raw or "").strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(parsed, dict):
+            return _format_codex_error_message(parsed)
+    return text
+
+
+def _extract_reasoning_text(item: dict[str, Any]) -> str:
+    direct = item.get("text")
+    if isinstance(direct, str) and direct.strip():
+        return direct
+    summary = item.get("summary")
+    if isinstance(summary, str):
+        return summary
+    if isinstance(summary, list):
+        parts: list[str] = []
+        for entry in summary:
+            if isinstance(entry, str) and entry.strip():
+                parts.append(entry.strip())
+            elif isinstance(entry, dict):
+                piece = str(entry.get("text") or entry.get("summary_text") or "").strip()
+                if piece:
+                    parts.append(piece)
+        return "\n".join(parts)
+    return ""
+
+
+def _extract_web_search_query(item: dict[str, Any]) -> str:
+    query = str(item.get("query") or "").strip()
+    if query:
+        return query
+    action = item.get("action")
+    if isinstance(action, dict):
+        for key in ("query", "url", "pattern"):
+            val = str(action.get(key) or "").strip()
+            if val:
+                return val
+    return ""
 
 
 def _todo_items_to_plan(items: Any) -> list[dict[str, Any]]:
@@ -118,6 +191,20 @@ class CodexStreamConsumer:
         }
         self._started = False
         self._turn_index = 0
+        self._item_started_at: dict[str, float] = {}
+        self._last_error_message = ""
+
+    def _record_item_start(self, item: dict[str, Any]) -> None:
+        item_id = str(item.get("id") or "").strip()
+        if item_id:
+            self._item_started_at[item_id] = time.monotonic()
+
+    def _pop_item_duration(self, item: dict[str, Any]) -> float:
+        item_id = str(item.get("id") or "").strip()
+        started_at = self._item_started_at.pop(item_id, None) if item_id else None
+        if started_at is None:
+            return 0.0
+        return max(0.0, time.monotonic() - started_at)
 
     def _ensure_started(self) -> None:
         if self.display is not None and not self._started:
@@ -127,6 +214,22 @@ class CodexStreamConsumer:
                 conversation_id=self.conversation_id,
                 resumed=self.resumed,
             )
+
+    def feed_stderr_line(self, raw_line: str) -> None:
+        line = (raw_line or "").rstrip("\r\n").strip()
+        if not line:
+            return
+        lower = line.lower()
+        is_policy_denial = "blocked by policy" in lower or ("sandbox" in lower and "failed" in lower)
+        if is_policy_denial:
+            self.denied_actions.append({"action": "codex_stderr", "message": line})
+            if self.display is not None:
+                self._ensure_started()
+                self.display.on_tool_finished("codex_policy", {}, state="ERROR", error_message=line)
+        elif "rejected(" in lower:
+            if self.display is not None:
+                self._ensure_started()
+                self.display.on_tool_finished("codex_exec", {}, state="ERROR", error_message=line)
 
     def feed_line(self, raw_line: str) -> None:
         line = (raw_line or "").strip()
@@ -187,14 +290,16 @@ class CodexStreamConsumer:
 
         if etype in {"error", "turn.failed"}:
             err_obj = event.get("error")
-            msg = (
-                str(err_obj.get("message") or err_obj)
-                if isinstance(err_obj, dict)
-                else str(event.get("message") or err_obj or etype)
-            )
+            msg = _format_codex_error_message(
+                err_obj if err_obj is not None else (event.get("message") or etype)
+            ) or etype
             if "approval" in msg.lower() or "denied" in msg.lower() or "sandbox" in msg.lower():
                 self.denied_actions.append({"action": etype, "message": msg})
+            if etype == "turn.failed" and msg == self._last_error_message:
+                return
+            self._last_error_message = msg
             if self.display is not None:
+                self._ensure_started()
                 self.display.on_tool_finished(etype, {}, state="ERROR", error_message=msg)
             return
 
@@ -208,10 +313,14 @@ class CodexStreamConsumer:
                     self.display.on_plan(_todo_items_to_plan(item.get("items")))
                 return
 
-            if itype == "reasoning" and etype == "item.completed":
-                text = str(item.get("text") or item.get("summary") or "")
-                if self.display is not None and text.strip():
-                    self.display.on_think(text)
+            if itype == "reasoning":
+                if etype == "item.started":
+                    self._record_item_start(item)
+                elif etype == "item.completed":
+                    duration = self._pop_item_duration(item)
+                    text = _extract_reasoning_text(item)
+                    if self.display is not None and text.strip():
+                        self.display.on_think(text, duration_seconds=duration)
                 return
 
             if itype == "agent_message" and etype == "item.completed":
@@ -223,17 +332,30 @@ class CodexStreamConsumer:
                 return
 
             if itype == "web_search":
-                query = str(item.get("query") or "")
+                query = _extract_web_search_query(item)
                 if etype == "item.started":
+                    self._record_item_start(item)
                     if self.display is not None:
                         self.display.on_tool_active("search_web", {"query": query})
                 elif etype == "item.completed":
-                    self.tool_calls.append({"name": "web_search", "state": "DONE", "duration_seconds": 0.0})
+                    duration = self._pop_item_duration(item)
+                    self.tool_calls.append({"name": "web_search", "state": "DONE", "duration_seconds": duration})
                     if self.display is not None:
-                        self.display.on_tool_finished("search_web", {"query": query}, state="DONE")
+                        self.display.on_tool_finished(
+                            "search_web",
+                            {"query": query},
+                            state="DONE",
+                            duration_seconds=duration,
+                        )
                 return
 
-            if itype == "file_change" and etype == "item.completed":
+            if itype == "file_change":
+                if etype == "item.started":
+                    self._record_item_start(item)
+                    return
+                if etype != "item.completed":
+                    return
+                duration = self._pop_item_duration(item)
                 changes = item.get("changes")
                 paths: list[str] = []
                 if isinstance(changes, list):
@@ -247,12 +369,13 @@ class CodexStreamConsumer:
                     self.denied_actions.append({"action": "file_change", "paths": paths})
                 for file_path in paths or ["<file>"]:
                     state = "DONE" if status_ok else "ERROR"
-                    self.tool_calls.append({"name": "file_change", "state": state, "duration_seconds": 0.0})
+                    self.tool_calls.append({"name": "file_change", "state": state, "duration_seconds": duration})
                     if self.display is not None:
                         self.display.on_tool_finished(
                             "write_file",
                             {"Path": file_path},
                             state=state,
+                            duration_seconds=duration,
                             error_message="" if status_ok else "file change failed or denied",
                         )
                 return
@@ -260,9 +383,11 @@ class CodexStreamConsumer:
             if itype == "command_execution":
                 cmd = str(item.get("command") or "")
                 if etype == "item.started":
+                    self._record_item_start(item)
                     if self.display is not None:
                         self.display.on_tool_active("run_command", {"CommandLine": cmd})
                 elif etype == "item.completed":
+                    duration = self._pop_item_duration(item)
                     exit_code = item.get("exit_code")
                     status = str(item.get("status") or "").lower()
                     output_parts = [
@@ -288,12 +413,13 @@ class CodexStreamConsumer:
                     else:
                         state = "DONE"
                         err_msg = ""
-                    self.tool_calls.append({"name": "command_execution", "state": state, "duration_seconds": 0.0})
+                    self.tool_calls.append({"name": "command_execution", "state": state, "duration_seconds": duration})
                     if self.display is not None:
                         self.display.on_tool_finished(
                             "run_command",
                             {"CommandLine": cmd},
                             state=state,
+                            duration_seconds=duration,
                             output=combined_out,
                             error_message=err_msg,
                         )
@@ -301,21 +427,25 @@ class CodexStreamConsumer:
 
             if itype == "mcp_tool_call":
                 tname = str(item.get("tool") or item.get("name") or "mcp_tool")
-                if etype == "item.completed":
+                if etype == "item.started":
+                    self._record_item_start(item)
+                elif etype == "item.completed":
+                    duration = self._pop_item_duration(item)
                     failed = bool(item.get("error")) or str(item.get("status") or "").lower() == "failed"
                     state = "ERROR" if failed else "DONE"
-                    self.tool_calls.append({"name": tname, "state": state, "duration_seconds": 0.0})
+                    self.tool_calls.append({"name": tname, "state": state, "duration_seconds": duration})
                     if self.display is not None:
                         self.display.on_tool_finished(
                             tname,
                             item.get("arguments") if isinstance(item.get("arguments"), dict) else {},
                             state=state,
+                            duration_seconds=duration,
                             error_message=str(item.get("error") or ""),
                         )
                 return
 
             if itype == "error" and etype == "item.completed":
-                msg = str(item.get("message") or "codex item error")
+                msg = _format_codex_error_message(item.get("message") or "codex item error")
                 if self.display is not None:
                     self.display.on_tool_finished("codex_error", {}, state="ERROR", error_message=msg)
 
@@ -350,6 +480,7 @@ class CodexAdapter:
         effort = config.get("HARNESS_EFFORT", "").strip().lower()
         if effort and effort not in VALID_CODEX_EFFORTS:
             raise ValueError(f"HARNESS_EFFORT for codex must be one of {sorted(VALID_CODEX_EFFORTS)}, got {effort!r}")
+        resolve_codex_sandbox_mode(config)
 
         executable = resolve_codex_executable(config)
         launcher = normalize_cli_command(executable)
@@ -414,20 +545,19 @@ class CodexAdapter:
 
         model = config.get("HARNESS_MODEL", "").strip()
         effort = config.get("HARNESS_EFFORT", "").strip().lower()
+        sandbox_mode = resolve_codex_sandbox_mode(config)
 
         common_overrides = [
             "--skip-git-repo-check",
-            "--ignore-user-config",
             "--ignore-rules",
             "-c",
             'approval_policy="never"',
             "-c",
-            'sandbox_mode="workspace-write"',
-            "-c",
-            "sandbox_workspace_write.network_access=true",
-            "-c",
-            'web_search="live"',
+            f'sandbox_mode="{sandbox_mode}"',
         ]
+        if sandbox_mode == "workspace-write":
+            common_overrides.extend(["-c", "sandbox_workspace_write.network_access=true"])
+        common_overrides.extend(["-c", 'web_search="live"'])
         if model:
             common_overrides.extend(["-m", model])
         if effort:
@@ -452,7 +582,7 @@ class CodexAdapter:
                 "-C",
                 str(job_dir),
                 "--sandbox",
-                "workspace-write",
+                sandbox_mode,
                 *common_overrides,
                 "--json",
                 "-o",
@@ -478,6 +608,7 @@ class CodexAdapter:
             stdout_path=stream_path,
             stderr_path=stderr_path,
             on_stdout_line=consumer.feed_line,
+            on_stderr_line=consumer.feed_stderr_line,
             stdin_text=prompt,
         )
         elapsed = time.monotonic() - started
