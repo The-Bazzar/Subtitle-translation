@@ -585,6 +585,7 @@ class WorkerProtocolTests(unittest.TestCase):
                 "SOURCE_LANG": "eng",
             }
         )
+        self.assertEqual(configured.device, "cpu")
         self.assertEqual(configured.align_model, "custom-align-model")
         self.assertEqual(configured.source_language, "eng")
 

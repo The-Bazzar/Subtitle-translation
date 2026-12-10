@@ -574,7 +574,11 @@ def _env_api_key(provider: str, env: dict[str, str]) -> Optional[str]:
     if not provider:
         return None
     key_name = _provider_key_name(provider)
-    return env.get(key_name) if key_name and env.get(key_name) else None
+    if key_name and env.get(key_name):
+        return env.get(key_name)
+    if provider == "llama":
+        return "ollama"
+    return None
 
 
 def translate_llm_from_env(env: dict[str, str], batch_size: int) -> LLMConfig:
@@ -658,13 +662,12 @@ class EmbeddingConfig:
         enabled = env_flag(env.get("EMBEDDING_ENABLED", "0"))
         provider = (env.get("EMBEDDING_PROVIDER", "openai") or "openai").strip()
         model = resolve_provider_model(provider, env.get("EMBEDDING_MODEL", ""))
-        store = (env.get("EMBEDDING_STORE", "chroma") or "chroma").lower()
         chroma_dir = env.get("EMBEDDING_CHROMA_DIR", "") or os.path.join(ctx.dir, "chroma_db")
         return EmbeddingConfig(
             enabled=enabled,
             provider=provider,
             model=model,
-            store=store,
+            store="chroma",
             chroma_dir=chroma_dir,
             top_k=env_int(env.get("EMBEDDING_TOP_K", ""), 6),
             chunk_chars=env_int(env.get("EMBEDDING_CHUNK_CHARS", ""), 800),
@@ -1404,7 +1407,7 @@ _BUILTIN_PROVIDERS = {
     "llama": {
         "url": "http://localhost:11434/v1",
         "default_model": "llama3.1",
-        "env_key": "OLLAMA_API_KEY",
+        "env_key": "",
         "auth_header": "Bearer {api_key}",
         "extra_headers": {},
     },
@@ -4494,7 +4497,7 @@ def infer_video_path(ctx: TranscriptContext) -> str:
 
 
 def main(argv: Sequence[str] | None = None, *, admission_guard=None, stage_overrides=None,
-         rerun_translation: bool = False) -> int:
+         rerun_translation: bool = False, reuse_glossary: bool = False) -> int:
     script_dir = _config_root()
     env = load_env(script_dir)
     if stage_overrides:
@@ -4552,8 +4555,8 @@ def main(argv: Sequence[str] | None = None, *, admission_guard=None, stage_overr
         args.no_split = not settings.flag("SPLIT_ENABLED", True)
         args.proofread = settings.flag("PROOFREAD", True)
         args.no_proofread = False
-        args.reuse_glossary = settings.flag("GLOSSARY_REUSE")
-        args.force = settings.flag("FORCE_REBUILD")
+        args.reuse_glossary = bool(reuse_glossary)
+        args.force = False
     except ValueError as error:
         parser.error(str(error))
     args.rerun_translation = rerun_translation and not (args.only_scenes or args.only_glossary or args.print_output_path)
@@ -4623,9 +4626,7 @@ def _run_translate_command(args, env, script_dir, admission_guard):
     from subtitle_translation.stages import _ffprobe_path
 
     scene_config = ProjectConfig(Path(script_dir), env)
-    ffmpeg_path = scene_config.resolve_tool(
-        "FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg"
-    ) or "ffmpeg"
+    ffmpeg_path = scene_config.resolve_tool("FFMPEG_PATH", "ffmpeg") or "ffmpeg"
     scene_options = SceneDetectionOptions(
         scene_threshold=args.scene_threshold,
         min_scene_interval_frames=args.min_scene_interval_frames,

@@ -28,7 +28,7 @@ winget install Microsoft.PowerShell
 
 ## CLI
 
-最新 CLI 契约见 `docs/cli-and-env.md`：新增 subtitle-translation help 打印全部真实子命令帮助。命令行仅保留输入/输出路径、URL、语言、配置根和 --only-* 模式，--help/--version 元信息保留；开关及调优参数全部移至 .env，旧 --mfa/--no-mfa、proofread/no-proofread、skip/quiet/force/dry-run、batch-size、模型/设备/编码器和场景小参数不再解析。下方早期命令行覆盖规则由此取代。translate 使用 TRANSLATE_BATCH_SIZE、SPLIT_ENABLED、SCENE_THRESHOLD、SCENE_MIN_INTERVAL_FRAMES、LOG_LEVEL、FORCE_REBUILD 等；pipeline/batch/burn 的 DRY_RUN 也从配置读取。内部阶段通过配置快照调用，不拼接隐藏开关。only 模式显式执行所选阶段。
+最新 CLI 契约见 `docs/cli-and-env.md`：新增 subtitle-translation help 打印全部真实子命令帮助。命令行仅保留输入/输出路径、URL、语言、配置根和 --only-* 模式，--help/--version 元信息保留；开关及调优参数移至 .env，旧 --mfa/--no-mfa、proofread/no-proofread、skip/quiet/force/dry-run、batch-size、模型/设备/编码器和场景小参数不再解析。下方早期命令行覆盖规则由此取代。`.env.example` 仅展示常见核心参数，有效的高级调优参数（如 `TRANSLATE_BATCH_SIZE`、`PROOFREAD_BATCH_SIZE`、`SCENE_THRESHOLD`、`SCENE_MIN_INTERVAL_FRAMES`、`EMBEDDING_TOP_K/CHUNK_CHARS/CHROMA_DIR`、`TAVILY_MAX_*`、`HARNESS_TIMEOUT/SENTENCE_PART_SIZE/MAX_CONCURRENCY`、`DRY_RUN`、`WHISPER_ALIGN_MODEL`、`TORCH_BACKEND`、细粒度 `PIPELINE_SKIP_*` 及单名工具路径 `FFMPEG_PATH` / `YTDLP_PATH` / `AGY_PATH`）不在模板展开但代码继续支持手写覆盖，并在 `docs/cli-and-env.md` 手册中说明；当前版本完全无效或已固化的参数（`PYTHON_PATH_*`、`WHISPERX_PATH_*`、`MPV_PATH_*`、双系统 `*_PATH_WIN/LINUX`、`BURN_BACKEND`、`BURN_OVC`、`BURN_OAC`、`BURN_EXTRA_ARGS_JSON`、`EMBEDDING_STORE`、`OLLAMA_API_KEY`、`FORCE_REBUILD`、`GLOSSARY_REUSE`）已彻底删除。内部阶段通过配置快照和内部参数调用，不拼接隐藏开关。only 模式显式执行所选阶段。
 
 安装后推荐使用 console script：
 
@@ -76,11 +76,11 @@ subtitle-translation translate "path/to/video.json"
 ```
 
 所有 PowerShell/bash 文件必须位于 `scripts/`。它们只负责安装、定位项目 `.venv`、转发参数和返回退出码，不得重新实现 stage、解析 marker 或启动整条 pipeline。不能要求用户设置 PATH，也不能在脚本中调用全局 Python。
-旧 ffmpeg-burn/mpv-burn 别名只转发 burn，不注入已删除的 --backend，统一读取 BURN_BACKEND。
+旧 ffmpeg-burn/mpv-burn 别名只转发 burn；硬压统一固化为 ffmpeg + H.265（优先 hevc_nvenc，失败/无 GPU 时回退 libx265）+ Opus（libopus）。
 
 ## Pipeline
 
-时间轴美化/吸附及相关参数已删除，仅保留只读场景检测。--only-scenes 显式检测，PIPELINE_SKIP_SCENE_DETECTION 控制是否跳过；SCENE_THRESHOLD/SCENE_MIN_INTERVAL_FRAMES 在 .env 调优。检测不改时间/文字/事件，不失效有效译文。ASR/MFA 时间源、粗时间重叠协调及旧词轴清理不变，.beautified.json 仅保留命名兼容。
+时间轴美化/吸附及相关参数已删除，仅保留只读场景检测。--only-scenes 显式检测，PIPELINE_SKIP_SCENE_DETECTION 控制是否跳过；SCENE_THRESHOLD（默认 0.15）/ SCENE_MIN_INTERVAL_FRAMES（默认 2）支持在 .env 按需覆盖（见 `docs/cli-and-env.md`）。检测不改时间/文字/事件，不失效有效译文。ASR/MFA 时间源、粗时间重叠协调及旧词轴清理不变，.beautified.json 仅保留命名兼容。
 
 pipeline 固定 download -> prepare-video -> whisper -> translate；默认内部为场景检测 -> glossary -> 整句翻译 -> split（外置 split_prompt）-> ASR 词轴投影 -> 可选纯译文校对 -> ASS。split 是独立 LLM 阶段，是否 burn 仅由 PIPELINE_SKIP_BURN 控制。
 
@@ -88,7 +88,7 @@ pipeline 固定 download -> prepare-video -> whisper -> translate；默认内部
 - prepare 生成编辑用 `<base>.mkv`；保持 CPU decode，优先 NVENC，失败时按现有策略回退 CPU 编码。
 - whisper 输出原始 JSON，兼容 ASR 词轴路径使用 segments[].words[]；MFA_ENABLED=1 时不依赖 ASR 原生词轴。
 - 场景检测只读取视频，输出 .scenes.json/.scenechange.txt，不修改字幕句段、词或事件时间；ffmpeg 使用项目配置解析，ffprobe 优先取同目录工具。.beautified.json 保留工作文件名兼容；时间源仅为原始 ASR 或后置 MFA。
-- glossary 位于翻译之前；存在非空 `glossary.md` 时普通 pipeline 复用，`--only-glossary` 默认重建，GLOSSARY_REUSE=1 时复用。生成失败写入的 metadata-only fallback 带 marker，不作为有效缓存，下次运行继续重试；marker 不进入翻译 prompt。网页证据另存 `.web_evidence.json`。显式 `--only-glossary` 还生成 `<base>.source_review.json` 指针及 `.asr_work/source_review/` 下的不可变术语/采用稿快照；原文审阅使用既有 glossary Provider，最多 8 项/批、120 秒/次、最多重试一次，失败逐项保留实际原文。该采用稿暂存但不覆盖 WhisperX JSON/词轴。默认 ASR 词轴路径只整理术语，不将未对齐的编辑稿套入旧轴；MFA 模式才在翻译前采用 source_review。
+- glossary 位于翻译之前；存在非空 `glossary.md` 时普通 pipeline 与 batch 复用（batch 通过内部参数传递复用策略，不暴露 `.env` 变量），显式 `--only-glossary` 默认重建。生成失败写入的 metadata-only fallback 带 marker，不作为有效缓存，下次运行继续重试；marker 不进入翻译 prompt。网页证据另存 `.web_evidence.json`。显式 `--only-glossary` 还生成 `<base>.source_review.json` 指针及 `.asr_work/source_review/` 下的不可变术语/采用稿快照；原文审阅使用既有 glossary Provider，最多 8 项/批、120 秒/次、最多重试一次，失败逐项保留实际原文。该采用稿暂存但不覆盖 WhisperX JSON/词轴。默认 ASR 词轴路径只整理术语，不将未对齐的编辑稿套入旧轴；MFA 模式才在翻译前采用 source_review。
 - 默认和 MFA 模式均由 translate 分两次请求：先整句翻译，再用外置 `split_prompt.md` 断句；所有句段均参与，不提供边界/数学任务。SPLIT_ENABLED=0 保留整句；旧分段参数全部移除。
 - translation 与 split 各有代码级响应协议；split 的风格来自外置 `split_prompt.md`，包内 example 与 `SPLIT_PROMPT_FALLBACK` 保持一致。本地才生成 ID/源文范围并对轴。不检验目标片段拼接与整句译文逐字符相等，空格/标点差异不再取消分割。源文不可定位或片段结构无效但整句译文有效时回退整句，原因仅日志，不写 split_reason/detail；回退事件不缓存分割身份，下次继续重试。完全缺少实际整句译文仍有界重试/失败，不导出空字幕。
 - translate 的翻译与 split 每次实际 LLM 对话轮次在 stderr 即时记录项目、阶段、轮次、尝试、句段 ID、字符数、耗时及校验汇总。校验后逐句段/event 记录编号、稳定 ID、split/unsplit/whole_fallback 和当前时间（MFA 前为 pending），失败句段显示 retry/failed。逐 event 始终完整输出采用的原文/译文，仅按 LOG_LEVEL 过滤，字符串控制字符经 JSON 转义；正常 split/unsplit 为 INFO，回退/重试/失败等异常状态为 WARNING，任务级错误仍为 ERROR。重试独立计轮次，异常仅记录类型，取消继续传播。缓存命中也逐 event 输出并注明 cache=hit，不伪造 LLM 轮次；不输出 API key、请求头、prompt、glossary、检索上下文或未采用原始回复，不影响 stdout marker。日志不参与 prompt、缓存身份或字幕 JSON。 统一 Loguru 格式包含时间/时区、级别、项目与阶段，LOG_LEVEL 默认 INFO，统一控制终端和文件阈值。单项目日志为视频目录 subtitle-translation.log（--video 优先，否则 JSON 目录），batch 全部集中于执行目录 batch-result.log，包含 worker 故障诊断。每轮覆盖一次、内部阶段复用，不轮转；不得使用配置根或让 batch 各项目另建日志。详见 [运行日志](docs/logging.md)。
@@ -131,12 +131,12 @@ source_review 必须保留说话人的句式及分句顺序，不为流畅度复
 
 模型窗口查询中，本地未填有效窗口时只匿名查询固定 OpenRouter /api/v1/models?output_modalities=all 公开目录；独立 HTTP 请求不得继承 provider 认证/headers 或发送项目内容。目录按进程缓存成功 1 小时/失败 60 秒、5 秒超时、16 MiB 响应上限。公开目录两侧只精确比较最后一个斜杠后的 model_id，忽略 vendor，保留版本及变体；同名目录条目的窗口必须一致且有效。model_info 保持完整 ID 匹配。公开目录值必须日志标明 nominal/deployment unverified，不覆盖已有有效配置；仍无值才进入保守规划回退。只在实际模型请求成功后按实际发送的模型 ID 写回，不全量扫描配置。翻译检查点的窗口探测只读，直接复用阶段缓存时不写回。Embedding 在收到有效响应后才查公开窗口，保持单文本请求协议不变。
 
-TRANSLATE_BATCH_SIZE 模板和缺失/空值回退统一为 20；独立 proofread 使用相同基准。PROOFREAD_BATCH_SIZE 未指定时取翻译批量的一半（默认 10），已有显式配置不覆盖。源文审阅 8 项上限及资源调度规则不变。
+TRANSLATE_BATCH_SIZE 缺失/空值默认 20；独立 proofread 使用相同基准。PROOFREAD_BATCH_SIZE 未指定时取翻译批量的一半（默认 10），均支持按需在 .env 手动覆盖（不在模板展开）。源文审阅 8 项上限及资源调度规则不变。
 
 所有 ChatSession 文本调用在 SDK 请求前检查历史预算，包括 glossary/Tavily、源文审阅、翻译、校对、元数据。公开目录内存缓存只索引模型 ID 与窗口，不读取或缓存 provider 凭据。窗口人工覆盖和自动缓存均位于配置根 providers.json 的 model_info 列表；缺省、空列表或 null 自动查询，不读取窗口环境变量。只写入公开目录的有效正整数及来源、端点摘要，不持久化失败或保守回退；已有同端点有效值优先，端点变化只使自动条目失效。写回持 providers.json.lock 重新读盘合并并原子替换；读不到/写不了时保留现有失败回退规则。自动元数据不混入请求参数或共享模型身份；翻译仍单独绑定有效窗口。不提供 models 子命令，公开目录不代表可用权限，仍需用户 BYOK。约 80% 时翻译压缩为近期采用的整句原译对，其他阶段移除完整旧轮次；system、当前请求、纠错反馈和活动 tool_calls/results 链不拆分。单次正文超限不截断；实际溢出时可在去除旧历史后额外重试一次。窗口来源、降级及边界见[上下文压缩契约](docs/superpowers/specs/2026-11-19-translation-context.md)。embedding 单文本协议不变。
 
-- 主翻译恢复 2.0.2 的共享 ChatSession、温度 0.3、最多三次尝试与 3/6 秒退避，跨批保留实际 user/assistant 历史；不同项目/运行不共享。user 项为 id、源文、retrieved_context，RAG 按批读取并遵循 EMBEDDING_TOP_K，不附加独立邻句字段，TRANSLATE_CONTEXT_WINDOW 已移除。完整 glossary/简介/风格加载不变，翻译阶段只返回整句译文；split 阶段另行请求并只接收 id、源文、整句译文，不加载 glossary/RAG。调用身份为 `translation-whole-sentences-v3` 与 `subtitle-split-v3`；内部缓存分别验证翻译与分割身份，命中不请求模型，部分续跑不伪造历史。详见 [两阶段翻译协议](docs/superpowers/specs/2026-12-08-two-stage-translation.md)。
-- 上述缓存命中只适用于内部续跑。显式 subtitle-translation translate 每次从原始输入/采用稿重建整句翻译与 split，PROOFREAD=1 时重新校对；不从 .beautified.json、文本检查点或定时投影恢复旧译文/校对结果，不需 FORCE_REBUILD。--only-* 保持独立操作；glossary/采用稿、ASR、场景、检索及原生 MFA 声学缓存可复用，pipeline/batch 内部缓存/generation/锁/发布规则不变。
+- 主翻译恢复 2.0.2 的共享 ChatSession、温度 0.3、最多三次尝试与 3/6 秒退避，跨批保留实际 user/assistant 历史；不同项目/运行不共享。user 项为 id、源文、retrieved_context，RAG 按批读取并遵循 EMBEDDING_TOP_K（默认 6），不附加独立邻句字段，TRANSLATE_CONTEXT_WINDOW 已移除。完整 glossary/简介/风格加载不变，翻译阶段只返回整句译文；split 阶段另行请求并只接收 id、源文、整句译文，不加载 glossary/RAG。调用身份为 `translation-whole-sentences-v3` 与 `subtitle-split-v3`；内部缓存分别验证翻译与分割身份，命中不请求模型，部分续跑不伪造历史。详见 [两阶段翻译协议](docs/superpowers/specs/2026-12-08-two-stage-translation.md)。
+- 上述缓存命中只适用于内部续跑。显式 subtitle-translation translate 每次从原始输入/采用稿重建整句翻译与 split，PROOFREAD=1 时重新校对；不从 .beautified.json、文本检查点或定时投影恢复旧译文/校对结果。--only-* 保持独立操作；glossary/采用稿、ASR、场景、检索及原生 MFA 声学缓存可复用，pipeline/batch 内部缓存/generation/锁/发布规则不变。
 - 纯译文校对恢复独立于翻译的项目内共享会话，温度 0.2；按 event 数预算组织完整句，逐 event 使用 2.0.2 检索 query 与配置 top_k，保留完整 glossary。最多三次尝试、3/6 秒退避；超限递归缩小句批次，单句再移除动态 RAG，仍失败保留原译文。完整句/事件译文原子接受，源文/ID/数量/时间只读，不恢复旧版源文纠错；source_review 的调用方式不变。
 - proofread.py 提供独立 proofread 子命令：明确读取已翻译/定时且具有稳定 ID/源文范围的工作 JSON，每次重新校对，不受 PROOFREAD 或 MFA_ENABLED 开关控制，不接受原始 ASR/ASS/SRT/pending 检查点。不调用翻译、glossary 生成、场景、MFA 或元数据翻译。默认原位更新工作 JSON，--output-json 另存，--output 指定双语 ASS；导出规范源/目标/双语 ASS 和 SRT，日志在输入 JSON 目录。只更新目标文本/成功项 proofread_key，保留源文、结构、词轴、时间精度和其他字段；旧根 word_segments 仍清除。新工作结果保存 subtitle_languages，独立校对优先采用已保存语言，显式冲突报错；旧文件使用 CLI/.env/ASR 默认值并警告。渲染暂存、输入/目标 JSON hash 检查、JSON 最后发布，I/O 失败尽力回滚；原位有效定时投影只刷新结果 digest，文本/声学/batch generation 不变。详见 [独立校对契约](docs/superpowers/specs/2026-11-16-standalone-proofread.md)。
 - 翻译/校对均逐批执行 RAG -> LLM，不预取全项目；翻译每批完成后立即保存检查点。MFA 路径 glossary 之前同样建立原始听录索引并向旧 glossary/Tavily 流程传递检索器，初次索引错误仍终止语义请求。回复继续规范化 ISO 语言键大小写并清理目标文本的 EN/ZH/SRC/TGT 前缀，冻结源文不清理或改写；非字符串和清理后空译文仍无效，校对继续拒绝重复目标键。

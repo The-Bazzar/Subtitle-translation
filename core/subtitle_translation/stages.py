@@ -63,7 +63,7 @@ def _run_failed(result: CommandResult, label: str) -> StageResult | None:
 
 
 def download_video(url: str, config: ProjectConfig) -> StageResult:
-    ytdlp = config.resolve_tool("YTDLP_PATH_WIN" if os.name == "nt" else "YTDLP_PATH_LINUX", "yt-dlp")
+    ytdlp = config.resolve_tool("YTDLP_PATH", "yt-dlp")
     if not ytdlp:
         return StageResult.fail(127, "yt-dlp command not found")
     cookies = config.output_dir / "cookies.txt"
@@ -183,7 +183,7 @@ def prepare_video(original_video: str | Path, config: ProjectConfig) -> StageRes
     original = _absolute(original_video)
     if not original.is_file():
         return StageResult.fail(1, f"original video not found: {original}")
-    ffmpeg = config.resolve_tool("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg")
+    ffmpeg = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not ffmpeg:
         return StageResult.fail(127, "ffmpeg command not found")
     base = original.stem[:-9] if original.stem.endswith(".original") else original.stem
@@ -219,7 +219,7 @@ def extract_audio(video: str | Path, config: ProjectConfig) -> StageResult:
     video_path = _absolute(video)
     if not video_path.is_file():
         return StageResult.fail(1, f"video file not found: {video_path}")
-    ffmpeg = config.resolve_tool("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg")
+    ffmpeg = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not ffmpeg:
         return StageResult.fail(127, "ffmpeg command not found")
     wav_path = video_path.with_suffix(".wav")
@@ -249,10 +249,6 @@ def extract_audio(video: str | Path, config: ProjectConfig) -> StageResult:
 
 
 def _whisperx_path(config: ProjectConfig) -> str | None:
-    key = "WHISPERX_PATH_WIN" if os.name == "nt" else "WHISPERX_PATH_LINUX"
-    configured = config.get(key, "").strip()
-    if configured:
-        return str(_absolute(configured)) if Path(configured).is_file() else shutil.which(configured)
     candidates = [
         config.project_dir / (".venv/Scripts/whisperx.exe" if os.name == "nt" else ".venv/bin/whisperx"),
     ]
@@ -273,14 +269,20 @@ def transcribe_video(video: str | Path, config: ProjectConfig, *, model: str = "
     json_path = video_path.with_suffix(".json")
     if json_path.is_file():
         return StageResult.ok(json=str(json_path))
-    ffmpeg = config.resolve_tool("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX", "ffmpeg")
+    ffmpeg = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not ffmpeg:
         return StageResult.fail(127, "ffmpeg command not found")
     model = model or config.get("WHISPER_MODEL", "large-v3-turbo")
     align_model = align_model or config.get("WHISPER_ALIGN_MODEL", "")
-    device = device or config.get("WHISPER_DEVICE", "")
+    device = device or config.get("WHISPER_DEVICE", "").strip()
     if not device:
-        device = "cuda" if config.get("TORCH_BACKEND", "auto") == "cuda128" or _has_nvidia() else "cpu"
+        torch_backend = config.get("TORCH_BACKEND", "auto").strip().lower()
+        if torch_backend == "cpu":
+            device = "cpu"
+        elif torch_backend == "cuda128":
+            device = "cuda"
+        else:
+            device = "cuda" if _has_nvidia() else "cpu"
     compute_type = "float16" if device == "cuda" else "float32"
     wav_path = video_path.with_suffix(".wav")
     language = "en"
@@ -399,14 +401,7 @@ def main_burn(argv: Sequence[str]) -> int:
     if not subtitle:
         parser.error("a subtitle path is required")
     config = _config_from_args(args)
-    try:
-        extra = json.loads(config.get("BURN_EXTRA_ARGS_JSON", "[]") or "[]")
-        if not isinstance(extra, list) or any(not isinstance(arg, str) for arg in extra):
-            raise ValueError("BURN_EXTRA_ARGS_JSON must be a JSON array of strings")
-    except (ValueError, json.JSONDecodeError) as error:
-        parser.error(str(error))
-    result = burn_video(args.video, subtitle, config, output=args.output,
-                        backend=config.get("BURN_BACKEND", "ffmpeg"), extra_args=extra, dry_run=config.flag("DRY_RUN"))
+    result = burn_video(args.video, subtitle, config, output=args.output, dry_run=config.flag("DRY_RUN"))
     if result.success and result.outputs.get("burned_video"):
         print(f"OUTPUT_BURNED_VIDEO={result.outputs['burned_video']}")
     elif not result.success:
@@ -475,12 +470,8 @@ def burn_video(
     config: ProjectConfig,
     *,
     output: str = "",
-    ovc: str = "",
     ovcopts: str = "",
-    oac: str = "",
     resolution: str = "",
-    backend: str = "",
-    extra_args: Sequence[str] = (),
     dry_run: bool = False,
 ) -> StageResult:
     video_path = _absolute(video)
@@ -489,62 +480,37 @@ def burn_video(
         return StageResult.fail(1, f"video file not found: {video_path}")
     if not subtitle_path.is_file():
         return StageResult.fail(1, f"subtitle file not found: {subtitle_path}")
-    normalized_backend = (backend or config.get("BURN_BACKEND", "ffmpeg")).strip().lower() or "ffmpeg"
-    if not extra_args:
-        try:
-            extra_args = json.loads(config.get("BURN_EXTRA_ARGS_JSON", "[]") or "[]")
-            if not isinstance(extra_args, list) or any(not isinstance(arg, str) for arg in extra_args):
-                raise ValueError("BURN_EXTRA_ARGS_JSON must be a JSON array of strings")
-        except ValueError as error:
-            return StageResult.fail(2, str(error))
-    if normalized_backend not in {"ffmpeg", "mpv"}:
-        return StageResult.fail(2, f"unsupported burn backend: {backend}")
-    tool_key = (
-        ("MPV_PATH_WIN" if os.name == "nt" else "MPV_PATH_LINUX")
-        if normalized_backend == "mpv"
-        else ("FFMPEG_PATH_WIN" if os.name == "nt" else "FFMPEG_PATH_LINUX")
-    )
-    tool = config.resolve_tool(tool_key, normalized_backend)
+    tool = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not tool:
-        return StageResult.fail(127, f"{normalized_backend} command not found")
+        return StageResult.fail(127, "ffmpeg command not found")
     output_path = _absolute(output) if output else video_path.parent / "burned.mkv"
-    ovc = ovc or config.get("BURN_OVC", "hevc_nvenc")
-    ovcopts = ovcopts or config.get("BURN_OVCOPTS", "source-bitrate")
-    oac = oac or config.get("BURN_OAC", "aac")
-    if ovcopts.strip().lower() in {"source", "source-bitrate", "source_bitrate", "match-source", "auto"}:
-        bitrate = _source_bitrate_kbps(video_path, _ffprobe_path(tool))
-        if bitrate:
-            prefix = "rc=vbr," if "nvenc" in ovc.lower() else ""
-            ovcopts = f"{prefix}b={bitrate}k,maxrate={int(bitrate * 1.25)}k,bufsize={bitrate * 2}k"
+    raw_ovcopts = ovcopts or config.get("BURN_OVCOPTS", "source-bitrate")
+    resolution = resolution or config.get("BURN_RES", "")
+    match_source = raw_ovcopts.strip().lower() in {"source", "source-bitrate", "source_bitrate", "match-source", "auto"}
+    bitrate = _source_bitrate_kbps(video_path, _ffprobe_path(tool)) if match_source else 0
+    escaped_subtitle = str(subtitle_path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    video_filter = f"ass='{escaped_subtitle}'"
+    if resolution:
+        parts = resolution.lower().split("x", 1)
+        if len(parts) == 2 and all(parts):
+            width, height = parts
+            video_filter += f",scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+
+    encoders: list[str] = []
+    if _has_nvidia() and _has_encoder(tool, "hevc_nvenc"):
+        encoders.append("hevc_nvenc")
+    encoders.append("libx265")
+
+    last_result: CommandResult | None = None
+    for encoder in encoders:
+        if match_source:
+            if bitrate:
+                prefix = "rc=vbr," if encoder == "hevc_nvenc" else ""
+                resolved_opts = f"{prefix}b={bitrate}k,maxrate={int(bitrate * 1.25)}k,bufsize={bitrate * 2}k"
+            else:
+                resolved_opts = "qp=20" if encoder == "hevc_nvenc" else "crf=20"
         else:
-            ovcopts = "qp=20"
-    if normalized_backend == "mpv":
-        command = [
-            tool,
-            str(video_path),
-            f"--o={output_path}",
-            f"--ovc={ovc}",
-            f"--ovcopts={ovcopts}",
-            f"--oac={oac}",
-            f"--sub-file={subtitle_path}",
-        ]
-        if resolution:
-            parts = resolution.lower().split("x", 1)
-            if len(parts) == 2 and all(parts):
-                width, height = parts
-                command.append(
-                    "--vf-add=lavfi="
-                    f"[scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2]"
-                )
-    else:
-        escaped_subtitle = str(subtitle_path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-        video_filter = f"ass='{escaped_subtitle}'"
-        if resolution:
-            parts = resolution.lower().split("x", 1)
-            if len(parts) == 2 and all(parts):
-                width, height = parts
-                video_filter += f",scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+            resolved_opts = raw_ovcopts
         command = [
             tool,
             "-i",
@@ -552,10 +518,10 @@ def burn_video(
             "-vf",
             video_filter,
             "-c:v",
-            ovc,
-            *_encode_options(ovcopts),
+            encoder,
+            *_encode_options(resolved_opts),
             "-c:a",
-            oac,
+            "libopus",
             "-map",
             "0:v:0?",
             "-map",
@@ -571,13 +537,14 @@ def burn_video(
             "-y",
             str(output_path),
         ]
-    command.extend(str(arg) for arg in extra_args)
-    if dry_run:
-        log("INFO", '[DRY RUN] ' + ' '.join(command))
-        return StageResult.ok()
-    result = run_command(command, cwd=video_path.parent, label=f"{normalized_backend} burn")
-    if result.returncode != 0:
-        return StageResult.fail(result.returncode, f"{normalized_backend} subtitle burn failed", result.args)
-    if not output_path.is_file() or output_path.stat().st_size == 0:
-        return StageResult.fail(1, f"ffmpeg did not create a non-empty output: {output_path}", result.args)
-    return StageResult.ok(burned_video=str(output_path.resolve()))
+        if dry_run:
+            log("INFO", "[DRY RUN] " + " ".join(command))
+            return StageResult.ok()
+        log("INFO", f"burn: {encoder} + libopus")
+        last_result = run_command(command, cwd=video_path.parent, label="ffmpeg burn")
+        if last_result.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
+            return StageResult.ok(burned_video=str(output_path.resolve()))
+    assert last_result is not None
+    if last_result.returncode != 0:
+        return StageResult.fail(last_result.returncode, "ffmpeg subtitle burn failed", last_result.args)
+    return StageResult.fail(1, f"ffmpeg did not create a non-empty output: {output_path}", last_result.args)

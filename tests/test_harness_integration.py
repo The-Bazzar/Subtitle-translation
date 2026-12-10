@@ -230,7 +230,7 @@ class HarnessIntegrationTests(unittest.TestCase):
             t.main(["missing.json"], stage_overrides={"SEMANTIC_BACKEND": "harness", "HARNESS_TIMEOUT": "0"})
         self.assertEqual(bad_timeout.exception.code, 2)
 
-    def test_env_example_contains_all_harness_configuration_keys(self):
+    def test_env_example_contains_common_harness_keys_and_omits_advanced_or_dead_keys(self):
         example = (Path(__file__).resolve().parents[1] / "core" / "subtitle_translation" / "examples" / ".env.example").read_text(
             encoding="utf-8"
         )
@@ -239,13 +239,19 @@ class HarnessIntegrationTests(unittest.TestCase):
             "HARNESS_PROVIDER=antigravity",
             "HARNESS_MODEL=",
             "HARNESS_EFFORT=",
-            "HARNESS_TIMEOUT=1800",
-            "HARNESS_SENTENCE_PART_SIZE=100",
-            "HARNESS_MAX_CONCURRENCY=1",
-            "AGY_PATH_WIN=",
-            "AGY_PATH_LINUX=",
         ):
             self.assertIn(key, example)
+        for omitted in (
+            "HARNESS_TIMEOUT=",
+            "HARNESS_SENTENCE_PART_SIZE=",
+            "AGY_PATH_WIN=",
+            "BURN_BACKEND=",
+            "BURN_OVC=",
+            "PYTHON_PATH_WIN=",
+            "EMBEDDING_STORE=",
+            "OLLAMA_API_KEY=",
+        ):
+            self.assertNotIn(omitted, example)
 
 
 if __name__ == "__main__":

@@ -74,9 +74,9 @@ class CliConfigurationTests(unittest.TestCase):
             with patch.object(t, "load_env", return_value={}), patch.object(t, "load_or_create_beautified", side_effect=capture):
                 with self.assertRaises(ValueError):
                     t.main([str(source), "--lang", "en", "--target-lang", "ja"], stage_overrides={
-                        "SCENE_THRESHOLD": "0.22", "SCENE_MIN_INTERVAL_FRAMES": "7", "FORCE_REBUILD": "1",
+                        "SCENE_THRESHOLD": "0.22", "SCENE_MIN_INTERVAL_FRAMES": "7",
                         "PIPELINE_SKIP_SCENE_DETECTION": "1", })
-            self.assertEqual(seen, [("en", "ja", .22, 7, True, True)])
+            self.assertEqual(seen, [("en", "ja", 0.22, 7, True, False)])
 
     def test_pipeline_forwards_config_snapshot_not_removed_cli_switches(self):
         args = pipeline.build_parser().parse_args(["url", "--lang", "en", "--target-lang", "zh"])
