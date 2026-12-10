@@ -57,12 +57,12 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 | BURN_BACKEND | ffmpeg | ffmpeg 或 mpv |
 | BURN_EXTRA_ARGS_JSON | [] | 字符串 argv 数组，不经过 shell |
 | SEMANTIC_BACKEND | api | `api` 直连 LLM API，`harness` 将术语/审阅/翻译/断句/简介委派给外部 AI Harness |
-| HARNESS_PROVIDER | antigravity | AI Harness 厂商（当前支持 `antigravity`，需已安装并登录 `agy` CLI） |
+| HARNESS_PROVIDER | antigravity | AI Harness 厂商：`antigravity`（`agy`）、`codex`（OpenAI `codex`）或 `deepseek`（`dsh`） |
 | HARNESS_MODEL / HARNESS_EFFORT | 留空 | 传给 Harness 的模型 slug 与推理强度 |
 | HARNESS_TIMEOUT | 1800 | 单视频 Harness 会话总超时秒数 |
 | HARNESS_SENTENCE_PART_SIZE | 100 | 本地冻结待译句段的分片大小 |
 | HARNESS_MAX_CONCURRENCY | 1 | batch 中并发运行 Harness 的上限 |
-| AGY_PATH_WIN / AGY_PATH_LINUX | 留空 | 显式覆盖 `agy` 可执行文件路径 |
+| AGY_PATH_* / CODEX_PATH_* / DSH_PATH_* | 留空 | 显式覆盖 `agy`、`codex` 或 `dsh` 可执行文件路径（`_WIN` / `_LINUX`） |
 
 TRANSLATE_BATCH_SIZE 必须大于 0；SCENE_MIN_INTERVAL_FRAMES 不得为负数；SCENE_THRESHOLD 必须是 0 到 1 之间的有限数。无效数值在执行媒体或模型阶段前报错，不静默截断或接受 NaN。
 TRANSLATE_CONTEXT_WINDOW 已删除，翻译按项目共享会话历史，RAG 使用 EMBEDDING_TOP_K，不再为每项添加邻句字段。

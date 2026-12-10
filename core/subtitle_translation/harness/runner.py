@@ -16,6 +16,8 @@ from ..project_logging import log, logged_stage
 from ..source_review import SourceUnit
 from .adapter import HarnessAdapter, HarnessRuntimeInfo
 from .antigravity import AntigravityAdapter
+from .codex import CodexAdapter
+from .deepseek import DeepSeekHarnessAdapter
 from .arbiter import (
     ImportedHarnessBundle,
     import_verified_bundle,
@@ -41,12 +43,13 @@ def resolve_harness_adapter(config: ProjectConfig) -> HarnessAdapter:
     provider = resolve_harness_provider(config.values)
     if provider == "antigravity":
         return AntigravityAdapter()
-    if provider in {"codex", "deepseek"}:
-        raise ValueError(
-            f"HARNESS_PROVIDER={provider!r} is planned in the unified harness contract "
-            "but not yet implemented; currently supported: antigravity"
-        )
-    raise ValueError(f"Unsupported HARNESS_PROVIDER: {provider!r} (supported: antigravity)")
+    if provider in {"codex", "openai"}:
+        return CodexAdapter()
+    if provider in {"deepseek", "dsh"}:
+        return DeepSeekHarnessAdapter()
+    raise ValueError(
+        f"Unsupported HARNESS_PROVIDER: {provider!r} (supported: antigravity, codex, deepseek)"
+    )
 
 
 def preflight_harness(config: ProjectConfig) -> HarnessRuntimeInfo:

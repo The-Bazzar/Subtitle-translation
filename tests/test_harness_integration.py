@@ -10,8 +10,11 @@ import translate_srt as t
 from subtitle_translation import pipeline, windowed_mfa
 from subtitle_translation.config import ProjectConfig
 from subtitle_translation.harness.adapter import HarnessRunResult, HarnessRuntimeInfo
+from subtitle_translation.harness.antigravity import AntigravityAdapter
 from subtitle_translation.harness.arbiter import run_commit_review
-from subtitle_translation.harness.runner import run_harness_semantic_workflow
+from subtitle_translation.harness.codex import CodexAdapter
+from subtitle_translation.harness.deepseek import DeepSeekHarnessAdapter
+from subtitle_translation.harness.runner import resolve_harness_adapter, run_harness_semantic_workflow
 
 
 def _make_project(root: Path) -> tuple[Path, Path, Path]:
@@ -244,8 +247,20 @@ class HarnessIntegrationTests(unittest.TestCase):
             "HARNESS_MAX_CONCURRENCY=1",
             "AGY_PATH_WIN=",
             "AGY_PATH_LINUX=",
+            "CODEX_PATH_WIN=",
+            "CODEX_PATH_LINUX=",
+            "DSH_PATH_WIN=",
+            "DSH_PATH_LINUX=",
         ):
             self.assertIn(key, example)
+
+    def test_resolve_harness_adapter_supports_all_three_vendors_and_rejects_unknown(self):
+        root = Path.cwd()
+        self.assertIsInstance(resolve_harness_adapter(ProjectConfig(root, {"HARNESS_PROVIDER": "antigravity"})), AntigravityAdapter)
+        self.assertIsInstance(resolve_harness_adapter(ProjectConfig(root, {"HARNESS_PROVIDER": "codex"})), CodexAdapter)
+        self.assertIsInstance(resolve_harness_adapter(ProjectConfig(root, {"HARNESS_PROVIDER": "deepseek"})), DeepSeekHarnessAdapter)
+        with self.assertRaises(ValueError):
+            resolve_harness_adapter(ProjectConfig(root, {"HARNESS_PROVIDER": "unknown-vendor"}))
 
 
 if __name__ == "__main__":

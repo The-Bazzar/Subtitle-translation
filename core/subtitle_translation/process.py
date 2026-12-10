@@ -47,6 +47,17 @@ def _pump_stream(
             pipe.close()
 
 
+def _feed_stdin(pipe, payload: bytes) -> None:
+    try:
+        pipe.write(payload)
+        pipe.flush()
+    except (OSError, ValueError) as error:
+        log("DEBUG", f"Managed process stdin feed ended early: {type(error).__name__}")
+    finally:
+        with contextlib.suppress(OSError):
+            pipe.close()
+
+
 def run_command(
     args: Sequence[str],
     *,
@@ -58,6 +69,7 @@ def run_command(
     stderr_path: str | Path | None = None,
     on_stdout_line: Callable[[str], None] | None = None,
     on_stderr_line: Callable[[str], None] | None = None,
+    stdin_text: str | None = None,
 ) -> CommandResult:
     command = tuple(str(arg) for arg in args)
     if label:
@@ -75,6 +87,8 @@ def run_command(
             )
         else:
             process_kwargs["start_new_session"] = True
+        if stdin_text is not None:
+            process_kwargs["stdin"] = subprocess.PIPE
         if stdout_path is not None:
             out_target = Path(stdout_path)
             out_target.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +116,14 @@ def run_command(
         )
         with _active_processes_lock:
             _active_processes.add(process)
+        if stdin_text is not None and process.stdin is not None:
+            t_in = threading.Thread(
+                target=_feed_stdin,
+                args=(process.stdin, stdin_text.encode("utf-8")),
+                daemon=True,
+            )
+            t_in.start()
+            pump_threads.append(t_in)
         if on_stdout_line is not None and process.stdout is not None:
             t_out = threading.Thread(
                 target=_pump_stream,

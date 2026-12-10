@@ -2,14 +2,14 @@
 
 > 以 **WhisperX JSON** 为唯一主字幕源的全自动视频字幕下载、语义翻译、精准对轴（窗口化 MFA / ASR 词轴）与 ASS 硬压工具。
 >
-> **v3.0.0 重大更新 🚀**：正式引入 **AI Harness 端到端语义工作流**（首期支持 **Google Antigravity `agy` CLI**），将联网术语调研、源文局部审阅、整句翻译、字幕断句与元数据/章节翻译整体放权给成熟 Agent Harness 自主完成，经本地双确定性门禁验收后无缝回流 MFA 重新对轴，并支持实时流式思考/进度可视化。
+> **v3.x 重大更新 🚀**：正式引入 **AI Harness 端到端语义工作流**（全面支持 **Google Antigravity `agy`**、**OpenAI Codex `codex`** 与 **DeepSeek Harness `dsh`**），将联网术语调研、源文局部审阅、整句翻译、字幕断句与元数据/章节翻译整体放权给成熟 Agent Harness 自主完成，经本地双确定性门禁验收后无缝回流 MFA 重新对轴，并支持跨厂商统一的实时流式思考/进度可视化。
 
 ---
 
 ## ✨ 核心特性
 
 - 🧠 **双语义引擎可选**：
-  - **AI Harness 模式（`SEMANTIC_BACKEND=harness`）**：首期支持 `antigravity`（复用个人 `agy` 订阅套餐，原生联网搜证、长文全局一致性、自主调用本地门禁纠错；`codex` / `deepseek` 将在后续 `3.x` 小版本接入）。
+  - **AI Harness 模式（`SEMANTIC_BACKEND=harness`）**：支持 `antigravity`（`agy`）、`codex`（OpenAI `codex`）与 `deepseek`（`@deepseek-ai/dsh`）三大厂商，复用各自 OAuth 订阅额度或 API 配置，具备原生联网搜证、长文全局一致性与自主调用本地门禁纠错能力。
   - **直连 API 模式（`SEMANTIC_BACKEND=api`，默认）**：保留完整的两阶段翻译（先整句翻译，再外置 `split_prompt.md` 断句）、Tavily 联网术语调研、可选 Chroma RAG、共享会话上下文压缩与 OpenRouter 公开目录窗口探测。
 - 🎯 **精准声学对轴（`MFA_ENABLED=1`）**：翻译后按来源 ASR 粗时间自动合并窗口（上限 60s / 12 单元、零额外 padding），单项目一次 corpus MFA 对齐（`num_jobs=1`），含词长/空洞声学保护与粗时间重叠协调；非英文或兼容模式可设 `MFA_ENABLED=0` 使用 WhisperX 词轴投影。
 - 📡 **实时透明可观测**：统一 Loguru 彩色终端 + 纯文本项目日志；Harness 模式下实时流式展示 `[Plan]`、`[Search]`、`[Think]`（长思考单行摘要，完整版归档至沙盒 `trace_*.md`）、`[Write]`、`[Gate]`、`[Reply]` 与 `[Done]`。
@@ -41,22 +41,15 @@ subtitle-translation help
 - 新建模板默认：`SEMANTIC_BACKEND=api`、`MFA_ENABLED=1`、`PROOFREAD=0`、`PIPELINE_SKIP_BURN=1`。
 - MFA 当前仅支持**英文源文**；翻译其他源语言请在 `.env` 中设置 `MFA_ENABLED=0`。
 
-### 2. （可选）开启 v3.0.0 AI Harness 模式（Antigravity `agy`）
+### 2. （可选）开启 AI Harness 模式（Antigravity / Codex / DeepSeek）
 
-如果你已购买 Antigravity 套餐，安装并登录 `agy` CLI 后即可直接零 API Key 跑通完整语义翻译与联网术语查证：
-
-```powershell
-# 安装并首次交互登录 agy CLI
-irm https://antigravity.google/cli/install.ps1 | iex
-agy
-```
-
-然后在 `.env` 中启用：
+安装并登录对应的厂商 Harness CLI（如 `agy`、`codex` 或 `@deepseek-ai/dsh`），然后在 `.env` 中启用：
 
 ```ini
 SEMANTIC_BACKEND=harness
+# 可选 antigravity | codex | deepseek
 HARNESS_PROVIDER=antigravity
-HARNESS_MODEL=gemini-4-neon-high
+HARNESS_MODEL=
 # 可选：HARNESS_EFFORT=high / HARNESS_TIMEOUT=1800 / HARNESS_MAX_CONCURRENCY=1
 ```
 
