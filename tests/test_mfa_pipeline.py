@@ -89,11 +89,10 @@ class MfaPipelineTests(unittest.TestCase):
              patch.object(t, "write_ass"), patch.object(t, "load_prompt", return_value="style"):
             t.main([source.path, "--template", str(template)], stage_overrides={
                 "MFA_ENABLED": "1", "PROOFREAD": "0",
-                "FFMPEG_PATH_WIN": "custom-ffmpeg", "FFMPEG_PATH_LINUX": "custom-ffmpeg",
+                "FFMPEG_PATH": "custom-ffmpeg",
             })
         self.assertEqual(order, ["translate", "mfa", "scene_detection"])
-        self.assertEqual(configs[0].get("FFMPEG_PATH_WIN"), "custom-ffmpeg")
-        self.assertEqual(configs[0].get("FFMPEG_PATH_LINUX"), "custom-ffmpeg")
+        self.assertEqual(configs[0].get("FFMPEG_PATH"), "custom-ffmpeg")
         glossary.assert_not_called()
 
     def test_missing_mfa_runtime_is_not_a_silent_legacy_fallback(self):

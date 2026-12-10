@@ -259,7 +259,7 @@ class SourceReviewTests(unittest.TestCase):
              patch.object(t, "glossary_llm_from_env", return_value=self.llm), \
              patch.object(t, "build_glossary", return_value=self.ctx.glossary), \
              patch.object(t, "build_source_review") as stage:
-            t.main([str(self.path), "--only-glossary"], stage_overrides={"GLOSSARY_REUSE": "1", "PIPELINE_SKIP_SCENE_DETECTION": "1", })
+            t.main([str(self.path), "--only-glossary"], stage_overrides={"PIPELINE_SKIP_SCENE_DETECTION": "1"}, reuse_glossary=True)
         stage.assert_not_called()
 
     def test_review_llm_timeout_and_retry_budget_do_not_modify_default_client_policy(self):

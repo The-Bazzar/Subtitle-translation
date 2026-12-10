@@ -1,5 +1,5 @@
-import pathlib
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -35,7 +35,7 @@ class PythonCliSmokeTests(unittest.TestCase):
 
     def test_direct_stage_runner_returns_structured_paths(self):
         root = pathlib.Path(self._testMethodName)
-        env = {"FFMPEG_PATH_WIN": "ffmpeg"}
+        env = {"FFMPEG_PATH": "ffmpeg"}
         with mock.patch(
             "batch_runtime.download_video",
             return_value=StageResult.ok(render_video="render.mkv"),

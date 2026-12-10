@@ -57,7 +57,7 @@ agy
 SEMANTIC_BACKEND=harness
 HARNESS_PROVIDER=antigravity
 HARNESS_MODEL=gemini-4-neon-high
-# 可选：HARNESS_EFFORT=high / HARNESS_TIMEOUT=1800 / HARNESS_MAX_CONCURRENCY=1
+# 高级可选（不在模板展开，详见 docs/cli-and-env.md）：HARNESS_TIMEOUT=1800 / HARNESS_MAX_CONCURRENCY=1
 ```
 
 ---
@@ -78,7 +78,7 @@ subtitle-translation setup-mfa
 
 - **极简 CLI 契约**：命令行只保留 URL、文件路径、语言、输出位置与 `--only-*`；开关与调优参数统一在 `.env` 配置（未知或已废弃开关会直接报错）。完整对照见 [CLI 与环境配置](docs/cli-and-env.md)。
 - **目录规则**：子命令前加 `--project-dir` 仅指定配置根，不改变输出根；`cookies.txt` 始终只从当前命令执行目录读取。每次 `yt-dlp` 业务调用前自动先清理缓存。
-- **硬压脚本别名**：旧 `ffmpeg-burn` / `mpv-burn` 均为 `burn` 转发别名，后端统一由 `BURN_BACKEND` 控制。
+- **硬压脚本别名**：旧 `ffmpeg-burn` / `mpv-burn` 均为 `burn` 转发别名，硬压固定使用 `ffmpeg + H.265 (hevc_nvenc/libx265) + Opus (libopus)`。
 
 ---
 
@@ -106,7 +106,7 @@ download -> prepare-video -> WhisperX (.json)
 
 > 📌 **核心质量与数据契约**：
 > - `glossary` 是唯一自动源文编辑阶段；英文 `source_review` 严控局部词改（`readability ≤ 2`、`context ≤ 4`、禁移词），绝不为流畅度重写句式。
-> - `translate` 先整句翻译（默认每批 `TRANSLATE_BATCH_SIZE=20`，共享项目会话、温度 0.3、完整 glossary 常驻、约 80% 窗口自动压缩），再按外置 `split_prompt.md` 独立断句（温度 0.1，不要求目标严格拼接相等；源文不可定位时回退整句且不缓存失败分割身份）。
+> - `translate` 先整句翻译（内置每批 20 句、共享项目会话、温度 0.3、完整 glossary 常驻、约 80% 窗口自动压缩），再按外置 `split_prompt.md` 独立断句（温度 0.1，不要求目标严格拼接相等；源文不可定位时回退整句且不缓存失败分割身份）。
 > - 模型上下文窗口优先读取 `providers.json` 的 `model_info`，缺失时匿名查 OpenRouter 公开目录（不请求 provider `/models`），成功后按实际请求 ID 回写本地配置，未命中按 `32768` tokens 规划。
 > - SRT 仅为检查输出，原始识别 `.json` 永不被覆盖；ASS/SRT 序列化按各自精度取整后再分解时/分/秒，杜绝小数进位错误。
 > - 详细设计见 [两阶段翻译协议](docs/superpowers/specs/2026-12-08-two-stage-translation.md)、[上下文预算](docs/superpowers/specs/2026-11-19-translation-context.md) 与 [AI Harness 设计规格](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)。
