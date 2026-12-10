@@ -10,8 +10,10 @@ from subtitle_translation.harness.deepseek import (
     DeepSeekStreamConsumer,
     build_dsh_headless_command,
     build_dsh_model_patch_yaml,
+    ensure_windows_dsh_workspace_acl,
     parse_deepseek_stream,
     probe_dsh_headless_flags,
+    resolve_dsh_permission_mode,
 )
 from subtitle_translation.harness.display import HarnessStreamDisplay
 from subtitle_translation.process import CommandResult
@@ -292,7 +294,10 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
             with patch(
                 "subtitle_translation.harness.deepseek.capture_command",
                 return_value=CommandResult((), 0, help_text, ""),
-            ), patch("subtitle_translation.harness.deepseek.run_command", side_effect=fake_run):
+            ), patch(
+                "subtitle_translation.harness.deepseek.ensure_windows_dsh_workspace_acl",
+                return_value=True,
+            ) as mock_acl, patch("subtitle_translation.harness.deepseek.run_command", side_effect=fake_run):
                 initial_res = adapter.run_job(job_dir, "initial task", cfg)
                 resume_res = adapter.run_job(
                     job_dir,
@@ -301,6 +306,7 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
                     resume_conversation_id=initial_res.conversation_id,
                 )
 
+            self.assertEqual(mock_acl.call_count, 2)
             self.assertEqual(initial_res.conversation_id, "session-11223344-5566")
             self.assertNotIn("--session-id", calls[0]["cmd"])
             self.assertNotIn("--mode", calls[0]["cmd"])
@@ -317,6 +323,70 @@ class DeepSeekHarnessAdapterTests(unittest.TestCase):
             self.assertEqual(resume_res.conversation_id, "session-11223344-5566")
             self.assertIn("--session-id", calls[1]["cmd"])
             self.assertIn("session-11223344-5566", calls[1]["cmd"])
+
+    def test_ensure_windows_dsh_workspace_acl_grants_current_user_sid_full_control(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job_dir = Path(tmp) / "job_acl"
+            job_dir.mkdir()
+            recorded_cmds: list[list[str]] = []
+
+            def fake_capture(cmd, **kwargs):
+                recorded_cmds.append(list(cmd))
+                if cmd[0] == "whoami":
+                    return CommandResult(tuple(cmd), 0, '"HOST\\alice","S-1-5-21-100-200-300-1001"\n', "")
+                return CommandResult(tuple(cmd), 0, "", "")
+
+            with patch("subtitle_translation.harness.deepseek.os.name", "nt"), patch(
+                "subtitle_translation.harness.deepseek.capture_command", side_effect=fake_capture
+            ):
+                self.assertTrue(ensure_windows_dsh_workspace_acl(job_dir))
+
+            self.assertEqual(recorded_cmds[0], ["whoami", "/user", "/fo", "csv", "/nh"])
+            self.assertEqual(
+                recorded_cmds[1],
+                ["icacls", str(job_dir), "/grant", "*S-1-5-21-100-200-300-1001:(OI)(CI)F", "/T", "/Q"],
+            )
+
+    def test_dsh_permission_mode_override_and_structured_tool_error_details(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(resolve_dsh_permission_mode(ProjectConfig(root, {})), "workspace-write")
+            self.assertEqual(
+                resolve_dsh_permission_mode(ProjectConfig(root, {"DSH_PERMISSION_MODE": "danger-full-access"})),
+                "danger-full-access",
+            )
+            with self.assertRaises(ValueError):
+                resolve_dsh_permission_mode(ProjectConfig(root, {"DSH_PERMISSION_MODE": "invalid-mode"}))
+
+            job_dir = root / "job_err"
+            job_dir.mkdir()
+            display = HarnessStreamDisplay("deepseek", job_dir)
+            consumer = DeepSeekStreamConsumer(display=display)
+            emitted: list[tuple[str, str]] = []
+            with patch(
+                "subtitle_translation.harness.display.log",
+                side_effect=lambda lvl, msg, **kw: emitted.append((lvl, msg)),
+            ):
+                consumer.feed_line(json.dumps({"type": "tool_call", "callId": "c1", "tool": "pwsh", "input": {"command": "echo hi"}}))
+                consumer.feed_line(
+                    json.dumps(
+                        {
+                            "type": "tool_result",
+                            "callId": "c1",
+                            "status": "error",
+                            "result": "Error: sandbox-local: SetNamedSecurityInfoW failed (Win32 5)",
+                            "error": {"name": "SandboxPreparationError", "code": "SANDBOX_PREPARATION_FAILED"},
+                        }
+                    )
+                )
+            warn_msgs = [msg for lvl, msg in emitted if lvl == "WARNING"]
+            self.assertTrue(
+                any(
+                    "SandboxPreparationError (SANDBOX_PREPARATION_FAILED)" in m
+                    and "SetNamedSecurityInfoW failed (Win32 5)" in m
+                    for m in warn_msgs
+                )
+            )
 
 
 if __name__ == "__main__":

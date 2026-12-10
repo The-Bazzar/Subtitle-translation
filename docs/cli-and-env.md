@@ -63,6 +63,7 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 | HARNESS_SENTENCE_PART_SIZE | 100 | 本地冻结待译句段的分片大小 |
 | HARNESS_MAX_CONCURRENCY | 1 | batch 中并发运行 Harness 的上限 |
 | AGY_PATH_* / CODEX_PATH_* / DSH_PATH_* | 留空 | 显式覆盖 `agy`、`codex` 或 `dsh` 可执行文件路径（`_WIN` / `_LINUX`） |
+| DSH_PERMISSION_MODE | workspace-write | DeepSeek Harness 权限预设：`workspace-write`（默认；Windows 下自动为隔离 `job_dir` 补齐当前用户完全控制 ACE）或 `danger-full-access`（仅非 NTFS / 无法启用 ACL 沙箱时显式开启） |
 
 TRANSLATE_BATCH_SIZE 必须大于 0；SCENE_MIN_INTERVAL_FRAMES 不得为负数；SCENE_THRESHOLD 必须是 0 到 1 之间的有限数。无效数值在执行媒体或模型阶段前报错，不静默截断或接受 NaN。
 TRANSLATE_CONTEXT_WINDOW 已删除，翻译按项目共享会话历史，RAG 使用 EMBEDDING_TOP_K，不再为每项添加邻句字段。

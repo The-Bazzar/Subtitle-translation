@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import re
@@ -12,6 +14,7 @@ from typing import Any, Callable
 
 from ..config import ProjectConfig
 from ..process import capture_command, run_command
+from ..project_logging import log
 from .adapter import (
     HarnessRunResult,
     HarnessRuntimeInfo,
@@ -24,6 +27,7 @@ from .display import HarnessStreamDisplay
 
 
 VALID_DSH_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+VALID_DSH_PERMISSION_MODES = frozenset({"workspace-write", "danger-full-access"})
 _DSH_PRESERVED_KEYS = ("DEEPSEEK_API_KEY", "DSH_HOME")
 _DEFAULT_HEADLESS_FLAGS = frozenset({"--json", "--session-id", "--permission-mode"})
 _FLAG_PATTERN = re.compile(r"--[a-z0-9][a-z0-9-]*")
@@ -95,6 +99,68 @@ def _has_dsh_credentials(config: ProjectConfig) -> bool:
     return False
 
 
+def resolve_dsh_permission_mode(config: ProjectConfig) -> str:
+    raw = config.get("DSH_PERMISSION_MODE", "").strip().lower()
+    if not raw:
+        return "workspace-write"
+    if raw not in VALID_DSH_PERMISSION_MODES:
+        raise ValueError(
+            f"DSH_PERMISSION_MODE must be one of {sorted(VALID_DSH_PERMISSION_MODES)}, got {raw!r}"
+        )
+    return raw
+
+
+def _resolve_windows_current_principal() -> str:
+    """Return `*S-1-...` SID (locale-safe for icacls) or `DOMAIN\\USER` fallback on Windows."""
+    res = capture_command(["whoami", "/user", "/fo", "csv", "/nh"], timeout=10)
+    if res.returncode == 0 and res.stdout.strip():
+        for row in csv.reader(io.StringIO(res.stdout.strip())):
+            if len(row) >= 2:
+                sid = row[1].strip()
+                if sid.startswith("S-1-"):
+                    return f"*{sid}"
+                account = row[0].strip()
+                if account:
+                    return account
+    user = os.environ.get("USERNAME", "").strip()
+    domain = os.environ.get("USERDOMAIN", "").strip()
+    if domain and user:
+        return f"{domain}\\{user}"
+    return user
+
+
+def ensure_windows_dsh_workspace_acl(job_dir: Path) -> bool:
+    """Grant the current user explicit Full Control (including WRITE_OWNER) on `job_dir` on Windows.
+
+    Windows secondary NTFS volumes (e.g. D:\\, G:\\) grant Authenticated Users Modify (M)
+    rather than Full Control (F). `@deepseek-ai/dsh-sandbox-windows-acl` needs explicit
+    WRITE_OWNER on the workspace root to write the Low Mandatory Integrity Label (SACL)
+    in `SetNamedSecurityInfoW`. Because Subtitle-translation created and owns `job_dir`,
+    granting the owner `(OI)(CI)F` on this isolated sandbox directory requires no elevation.
+    """
+    if os.name != "nt":
+        return True
+    principal = _resolve_windows_current_principal()
+    if not principal:
+        log("WARNING", "Could not resolve current Windows user principal for dsh workspace ACL setup", stage="harness")
+        return False
+    res = capture_command(
+        ["icacls", str(job_dir), "/grant", f"{principal}:(OI)(CI)F", "/T", "/Q"],
+        timeout=20,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        log(
+            "WARNING",
+            f"Failed to grant Windows Full Control ACL on dsh job workspace {job_dir}: {detail or f'exit={res.returncode}'}. "
+            "If this drive does not support NTFS ACLs, set DSH_PERMISSION_MODE=danger-full-access in .env.",
+            stage="harness",
+        )
+        return False
+    log("DEBUG", f"Prepared Windows Full Control ACL on dsh job workspace for {principal}", stage="harness")
+    return True
+
+
 def probe_dsh_headless_flags(launcher: list[str], env: dict[str, str]) -> frozenset[str]:
     """Inspect `dsh --profile headless --help` to discover options supported by this dsh version."""
     help_res = capture_command([*launcher, "--profile", "headless", "--help"], env=env, timeout=15)
@@ -135,12 +201,17 @@ def _format_error_field(raw_err: Any) -> str:
     if isinstance(raw_err, str):
         return raw_err.strip()
     if isinstance(raw_err, dict):
+        name = str(raw_err.get("name") or "").strip()
         code = str(raw_err.get("code") or "").strip()
         msg = str(raw_err.get("message") or "").strip()
         if code and msg:
             return f"{code}: {msg}"
+        if name and code:
+            return f"{name} ({code})"
         if msg:
             return msg
+        if code or name:
+            return code or name
         return json.dumps(raw_err, ensure_ascii=False)
     return str(raw_err).strip()
 
@@ -490,6 +561,14 @@ class DeepSeekStreamConsumer:
             else:
                 state = "ERROR" if is_error else "DONE"
             self.tool_calls.append({"name": norm_name, "state": state, "duration_seconds": dur})
+            if state == "ERROR":
+                clean_out = output_str.strip()
+                if err_msg and clean_out and clean_out not in err_msg:
+                    display_err = f"{err_msg}: {clean_out}"
+                else:
+                    display_err = err_msg or clean_out
+            else:
+                display_err = err_msg
             if self.display is not None and norm_name != "update_steps":
                 self.display.on_tool_finished(
                     norm_name,
@@ -497,7 +576,7 @@ class DeepSeekStreamConsumer:
                     state=state,
                     duration_seconds=dur,
                     output=output_str,
-                    error_message=err_msg or (output_str if state == "ERROR" else ""),
+                    error_message=display_err,
                 )
             return
 
@@ -565,6 +644,7 @@ def build_dsh_headless_command(
     resume_session_id: str | None = None,
     model: str = "",
     patch_path: Path | None = None,
+    permission_mode: str = "workspace-write",
 ) -> tuple[list[str], bool]:
     """Construct a version-safe `dsh --profile headless` argv from discovered flags.
 
@@ -584,7 +664,7 @@ def build_dsh_headless_command(
         command.append("--jsonl")
 
     if "--permission-mode" in supported_flags:
-        command.extend(["--permission-mode", "workspace-write"])
+        command.extend(["--permission-mode", permission_mode])
 
     supports_session = "--session-id" in supported_flags
     if supports_session and resume_session_id:
@@ -603,6 +683,7 @@ class DeepSeekHarnessAdapter:
         effort = config.get("HARNESS_EFFORT", "").strip().lower()
         if effort and effort not in VALID_DSH_EFFORTS:
             raise ValueError(f"HARNESS_EFFORT for deepseek must be one of {sorted(VALID_DSH_EFFORTS)}, got {effort!r}")
+        resolve_dsh_permission_mode(config)
 
         executable = resolve_dsh_executable(config)
         launcher = normalize_cli_command(executable)
@@ -654,8 +735,12 @@ class DeepSeekHarnessAdapter:
             admission_guard()
         executable = resolve_dsh_executable(config)
         launcher = normalize_cli_command(executable)
+        permission_mode = resolve_dsh_permission_mode(config)
         env = sanitized_subprocess_env(config.values, preserve_keys=_DSH_PRESERVED_KEYS)
-        env["DSH_PERMISSION_MODE"] = "workspace-write"
+        env["DSH_PERMISSION_MODE"] = permission_mode
+
+        if permission_mode == "workspace-write":
+            ensure_windows_dsh_workspace_acl(job_dir)
 
         supported_flags = probe_dsh_headless_flags(launcher, env)
         attempt_tag = f"resume_{int(time.time() * 1000)}" if resume_conversation_id else "initial"
@@ -676,6 +761,7 @@ class DeepSeekHarnessAdapter:
             resume_session_id=resume_conversation_id,
             model=model,
             patch_path=patch_path,
+            permission_mode=permission_mode,
         )
 
         display = HarnessStreamDisplay(self.provider, job_dir, trace_filename=trace_filename)
