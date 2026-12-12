@@ -22,7 +22,7 @@ subtitle-translation download "https://www.youtube.com/watch?v=xxxxx"
 subtitle-translation prepare-video "<OUTPUT_RENDER_VIDEO>"
 ```
 
-`prepare-video` 成功输出 `OUTPUT_VIDEO=<编辑版 mkv 绝对路径>`，供 `subtitle-translation whisper` 使用；`subtitle-translation pipeline` 已自动串联这两个步骤。
+`prepare-video` 成功输出 `OUTPUT_VIDEO=<编辑版 mkv 绝对路径>`，供 `subtitle-translation transcribe`（旧别名 `whisper`）使用；`subtitle-translation pipeline` 已自动串联这两个步骤。
 
 ## 输出
 

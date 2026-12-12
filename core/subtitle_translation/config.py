@@ -32,6 +32,12 @@ def resolve_harness_provider(values: Mapping[str, str]) -> str:
     return value or "antigravity"
 
 
+def resolve_asr_provider(values: Mapping[str, str]) -> str:
+    from .asr.schema import normalize_asr_provider
+
+    return normalize_asr_provider(values.get("ASR_PROVIDER", ""))
+
+
 def resolve_positive_int(values: Mapping[str, str], key: str, default: int) -> int:
     raw = str(values.get(key, "")).strip()
     if not raw:
@@ -45,7 +51,13 @@ def resolve_positive_int(values: Mapping[str, str], key: str, default: int) -> i
     return parsed
 
 
-def _read_env_file(path: Path) -> dict[str, str]:
+def _strip_matching_quotes(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
+    return value
+
+
+def read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path.is_file():
         return values
@@ -55,10 +67,13 @@ def _read_env_file(path: Path) -> dict[str, str]:
             continue
         key, value = stripped.split("=", 1)
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        value = _strip_matching_quotes(value.strip())
         if key and key not in values:
             values[key] = value
     return values
+
+
+_read_env_file = read_env_file
 
 
 @dataclass(frozen=True)
@@ -106,6 +121,7 @@ class ProjectConfig:
     def resolve_tool(self, env_key: str, default: str) -> str | None:
         configured = self.get(env_key, "").strip()
         candidate = configured or default
-        if Path(candidate).is_file():
-            return str(Path(candidate).expanduser().resolve())
+        expanded = Path(candidate).expanduser()
+        if expanded.is_file():
+            return str(expanded.resolve())
         return shutil.which(candidate)

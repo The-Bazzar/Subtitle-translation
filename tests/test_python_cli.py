@@ -24,10 +24,12 @@ class PythonCliTests(unittest.TestCase):
                 "merge-ass",
                 "download",
                 "prepare-video",
+                "transcribe",
                 "whisper",
                 "burn",
                 "init",
                 "setup-mfa",
+                "setup-asr",
             },
         )
 
@@ -66,6 +68,16 @@ class PythonCliTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         merge.assert_called_once_with(["zh.ass", "en.ass"])
+
+    def test_transcribe_and_whisper_alias_dispatch_to_same_stage(self):
+        from subtitle_translation import cli
+
+        with mock.patch.object(cli.stages, "main_transcribe", return_value=0) as transcribe:
+            self.assertEqual(cli.main(["transcribe", "video.mkv", "--lang", "en"]), 0)
+            self.assertEqual(cli.main(["whisper", "video.mkv", "--lang", "en"]), 0)
+
+        self.assertEqual(transcribe.call_count, 2)
+        transcribe.assert_called_with(["video.mkv", "--lang", "en"])
 
     def test_project_config_prefers_process_environment(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -261,6 +273,41 @@ class PythonCliTests(unittest.TestCase):
             (root / ".env").write_text("PROOFREAD=1\n", encoding="utf-8")
             self.assertEqual(cli.main(["init", "--directory", str(root)]), 0)
             self.assertEqual((root / ".env").read_text(encoding="utf-8"), "PROOFREAD=1\n")
+
+    def test_env_quote_stripping_is_consistent_across_config_batch_and_translate(self):
+        import batch_runtime
+        import translate_srt
+        from subtitle_translation.config import ProjectConfig
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".env").write_text(
+                'ASR_PROVIDER="parakeet"\n'
+                "MFA_ENABLED='1'\n"
+                'NOTE="it\'s \'fine\'"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {}, clear=True):
+                cfg = ProjectConfig.load(root)
+                batch_env = batch_runtime.load_project_environment(root, environ={})
+                translate_env = translate_srt.load_env(str(root))
+            for mapping in (cfg.values, batch_env, translate_env):
+                self.assertEqual(mapping["ASR_PROVIDER"], "parakeet")
+                self.assertEqual(mapping["MFA_ENABLED"], "1")
+                self.assertEqual(mapping["NOTE"], "it's 'fine'")
+
+    def test_resolve_tool_expands_user_home_before_file_check(self):
+        from subtitle_translation.config import ProjectConfig
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = pathlib.Path(directory)
+            tool = home / "bin" / "my-ffmpeg"
+            tool.parent.mkdir(parents=True, exist_ok=True)
+            tool.write_text("stub", encoding="utf-8")
+            cfg = ProjectConfig(home, {"FFMPEG_PATH": "~/bin/my-ffmpeg"})
+            with mock.patch.dict("os.environ", {"HOME": str(home), "USERPROFILE": str(home)}, clear=False):
+                resolved = cfg.resolve_tool("FFMPEG_PATH", "ffmpeg")
+            self.assertEqual(resolved, str(tool.resolve()))
 
 
 if __name__ == "__main__":

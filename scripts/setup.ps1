@@ -5,7 +5,9 @@
 [CmdletBinding()]
 param(
     [switch]$InstallMfa,
-    [string]$MfaDistribution = ""
+    [string]$MfaDistribution = "",
+    [switch]$InstallParakeet,
+    [switch]$InstallQwenAsr
 )
 
 $ErrorActionPreference = "Stop"
@@ -225,6 +227,18 @@ if ($InstallMfa) {
     $MfaArguments = @()
     if ($MfaDistribution) { $MfaArguments += @("--distribution", $MfaDistribution) }
     & $PythonExe -m subtitle_translation --project-dir $ProjectRoot setup-mfa @MfaArguments
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if ($InstallParakeet) {
+    Write-Host ">>> 安装独立 Parakeet (onnx-asr) 工具环境..." -ForegroundColor Yellow
+    & $PythonExe -m subtitle_translation --project-dir $ProjectRoot setup-asr parakeet --device $TorchBackend
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+if ($InstallQwenAsr) {
+    Write-Host ">>> 安装独立 Qwen3-ASR 工具环境..." -ForegroundColor Yellow
+    & $PythonExe -m subtitle_translation --project-dir $ProjectRoot setup-asr qwen_asr --device $TorchBackend
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib
 import json
@@ -79,6 +80,15 @@ class AsrWorkerConfig:
         default_factory=_default_asr_options
     )
     hf_token: str = field(default="", repr=False)
+    provider: str = "whisperx"
+    project_dir: str = ""
+    parakeet_quantization: str = ""
+    qwen_base_url: str = ""
+    qwen_aligner_model: str = ""
+    qwen_timeout: float = 300.0
+    window_target_seconds: float = 25.0
+    window_max_seconds: float = 45.0
+    qwen_api_key: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.asr_options, Mapping):
@@ -92,6 +102,27 @@ class AsrWorkerConfig:
             key: json.loads(value)
             for key, value in self.asr_options
         }
+
+    def to_asr_settings(self) -> Any:
+        from subtitle_translation.asr import AsrSettings
+
+        return AsrSettings(
+            provider=self.provider,
+            model=self.model,
+            device=self.device,
+            compute_type=self.compute_type,
+            align_model=self.align_model,
+            source_language=self.source_language,
+            project_dir=self.project_dir,
+            parakeet_quantization=self.parakeet_quantization,
+            qwen_base_url=self.qwen_base_url,
+            qwen_aligner_model=self.qwen_aligner_model,
+            qwen_timeout=self.qwen_timeout,
+            window_target_seconds=self.window_target_seconds,
+            window_max_seconds=self.window_max_seconds,
+            hf_token=self.hf_token,
+            qwen_api_key=self.qwen_api_key,
+        )
 
 
 @dataclass(frozen=True)
@@ -206,7 +237,7 @@ def normalize_language_code(language: object, *, fallback: object = "") -> str:
 
 
 def _detect_device(environ: Mapping[str, str]) -> str:
-    configured = environ.get("WHISPER_DEVICE", "").strip()
+    configured = (environ.get("ASR_DEVICE", "") or environ.get("WHISPER_DEVICE", "")).strip()
     if configured:
         return configured
     torch_backend = environ.get("TORCH_BACKEND", "auto").strip().lower()
@@ -228,21 +259,47 @@ def _detect_device(environ: Mapping[str, str]) -> str:
 
 def asr_worker_config_from_environment(
     environ: Mapping[str, str] | None = None,
+    *,
+    project_dir: str | os.PathLike[str] | None = None,
 ) -> AsrWorkerConfig:
+    from subtitle_translation.asr import AsrSettings
+
     values = os.environ if environ is None else environ
     device = _detect_device(values)
-    return AsrWorkerConfig(
-        model=values.get("WHISPER_MODEL", "").strip() or "large-v3-turbo",
-        device=device,
-        compute_type="float16" if device == "cuda" else "float32",
-        align_model=values.get("WHISPER_ALIGN_MODEL", "").strip(),
-        source_language=values.get("SOURCE_LANG", "").strip(),
-        asr_options={"batch_size": 8},
-        hf_token=(
-            values.get("HF_TOKEN", "").strip()
-            or values.get("HUGGING_FACE_HUB_TOKEN", "").strip()
-        ),
+    settings = AsrSettings.from_environment(
+        values,
+        project_dir=project_dir,
+        device_override=device,
     )
+    return AsrWorkerConfig(
+        model=settings.model,
+        device=settings.device,
+        compute_type=settings.compute_type,
+        align_model=settings.align_model,
+        source_language=settings.source_language,
+        asr_options=settings.cache_options(),
+        hf_token=settings.hf_token,
+        provider=settings.provider,
+        project_dir=settings.project_dir,
+        parakeet_quantization=settings.parakeet_quantization,
+        qwen_base_url=settings.qwen_base_url,
+        qwen_aligner_model=settings.qwen_aligner_model,
+        qwen_timeout=settings.qwen_timeout,
+        window_target_seconds=settings.window_target_seconds,
+        window_max_seconds=settings.window_max_seconds,
+        qwen_api_key=settings.qwen_api_key,
+    )
+
+
+def _create_asr_backend(
+    config: AsrWorkerConfig,
+    alignment_language: str = "",
+) -> Any:
+    if config.provider == "whisperx":
+        return _WhisperXBackend(config, alignment_language)
+    from subtitle_translation.asr import create_asr_backend
+
+    return create_asr_backend(config.to_asr_settings(), alignment_language=alignment_language)
 
 
 class _WhisperXBackend:
@@ -303,8 +360,9 @@ class _WhisperXBackend:
 
     def unload(self) -> None:
         self._model = None
+        self._metadata = None
         gc.collect()
-        if self._device == "cuda":
+        if str(self._device).lower().startswith("cuda"):
             import torch
 
             torch.cuda.empty_cache()
@@ -722,6 +780,12 @@ def _worker_main(
                         raise TypeError("alignment backend returned a non-object result")
                     final_result = dict(aligned)
                     final_result["language"] = detected_language
+                    if "_asr" not in final_result:
+                        with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+                            sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+                            sidecar_asr = (sidecar_payload.get("result") or {}).get("_asr")
+                            if isinstance(sidecar_asr, dict):
+                                final_result["_asr"] = sidecar_asr
                     output_path = write_aligned_candidate_json(
                         sidecar_path,
                         input_generation,
@@ -781,7 +845,7 @@ class AsrWorkerController:
         self,
         config: AsrWorkerConfig,
         *,
-        backend_factory: str = "whisper_worker:_WhisperXBackend",
+        backend_factory: str = "whisper_worker:_create_asr_backend",
         heartbeat_interval: float = WORKER_HEARTBEAT_INTERVAL_SECONDS,
         max_heartbeat_silence: float = WORKER_MAX_HEARTBEAT_SILENCE_SECONDS,
         operation_timeout: float = WORKER_OPERATION_TIMEOUT_SECONDS,

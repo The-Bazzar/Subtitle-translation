@@ -24,7 +24,7 @@ class CompatibilityWrapperTests(unittest.TestCase):
     def test_whisper_wrapper_routes_only_to_json_stage(self):
         for suffix in ("ps1", "sh"):
             content = (SCRIPTS / f"whisper.{suffix}").read_text(encoding="utf-8")
-            self.assertIn(" whisper ", content)
+            self.assertIn(" transcribe ", content)
             self.assertNotIn("--output_format", content)
 
 

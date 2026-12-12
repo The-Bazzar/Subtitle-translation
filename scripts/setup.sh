@@ -5,9 +5,13 @@
 set -euo pipefail
 
 INSTALL_MFA=0
+INSTALL_PARAKEET=0
+INSTALL_QWEN_ASR=0
 for argument in "$@"; do
     case "$argument" in
         --mfa) INSTALL_MFA=1 ;;
+        --parakeet) INSTALL_PARAKEET=1 ;;
+        --qwen-asr) INSTALL_QWEN_ASR=1 ;;
         *) echo "Error: unsupported setup argument: $argument" >&2; exit 2 ;;
     esac
 done
@@ -209,6 +213,14 @@ install_cli_shim
 
 if [ "$INSTALL_MFA" = "1" ]; then
     "$PROJECT_ROOT/.venv/bin/python" -m subtitle_translation --project-dir "$PROJECT_ROOT" setup-mfa
+fi
+
+if [ "$INSTALL_PARAKEET" = "1" ]; then
+    "$PROJECT_ROOT/.venv/bin/python" -m subtitle_translation --project-dir "$PROJECT_ROOT" setup-asr parakeet --device "$TORCH_BACKEND"
+fi
+
+if [ "$INSTALL_QWEN_ASR" = "1" ]; then
+    "$PROJECT_ROOT/.venv/bin/python" -m subtitle_translation --project-dir "$PROJECT_ROOT" setup-asr qwen_asr --device "$TORCH_BACKEND"
 fi
 
 # ── 验证 ────────────────────────────────────────────────────────────────────

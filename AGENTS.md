@@ -7,7 +7,7 @@
 项目现在由可安装的 Python CLI 统一实现：
 
 ```text
-download(original) -> prepare-video(edit mkv) -> whisper(json)
+download(original) -> prepare-video(edit mkv) -> transcribe(json)
 -> scene detection(sidecars only) -> glossary -> translate(whole sentence + split) -> target proofread
 -> ass -> burn
 ```
@@ -48,7 +48,7 @@ subtitle-translation translate "path/to/video.json"
 "<repo>/.venv/bin/python" -m subtitle_translation pipeline "URL"
 ```
 
-`pipeline`、`batch`、`translate`、`proofread`、`merge-ass`、`download`、`prepare-video`、`whisper`、`burn` 和 `setup-mfa` 都是正式子命令。`subtitle_translation.cli` 只负责参数分派；业务逻辑位于 `core/` 下的 package、`translate_srt.py` 和 batch scheduler。
+`pipeline`、`batch`、`translate`、`proofread`、`merge-ass`、`download`、`prepare-video`、`transcribe`（`whisper` 为兼容别名）、`burn`、`setup-mfa` 和 `setup-asr` 都是正式子命令。`subtitle_translation.cli` 只负责参数分派；业务逻辑位于 `core/` 下的 package、`translate_srt.py` 和 batch scheduler。
 
 ## Repository Layout
 
@@ -76,7 +76,7 @@ subtitle-translation translate "path/to/video.json"
 ```
 
 所有 PowerShell/bash 文件必须位于 `scripts/`。它们只负责安装、定位项目 `.venv`、转发参数和返回退出码，不得重新实现 stage、解析 marker 或启动整条 pipeline。不能要求用户设置 PATH，也不能在脚本中调用全局 Python。
-旧 ffmpeg-burn/mpv-burn 别名只转发 burn；硬压统一固化为 ffmpeg + H.265（优先 hevc_nvenc，失败/无 GPU 时回退 libx265）+ Opus（libopus）。
+旧 ffmpeg-burn/mpv-burn 别名只转发 burn，旧 whisper 子命令及 scripts/whisper.* 别名转发 transcribe；硬压统一固化为 ffmpeg + H.265（优先 hevc_nvenc，失败/无 GPU 时回退 libx265）+ Opus（libopus）。
 
 ## Pipeline
 
@@ -86,7 +86,11 @@ pipeline 固定 download -> prepare-video -> whisper -> translate；默认内部
 
 - download 保留 `<base>.original.<ext>`，并保存封面、`.info.json`、`.description`、`.tags.txt`。
 - prepare 生成编辑用 `<base>.mkv`；保持 CPU decode，优先 NVENC，失败时按现有策略回退 CPU 编码。
-- whisper 输出原始 JSON，兼容 ASR 词轴路径使用 segments[].words[]；MFA_ENABLED=1 时不依赖 ASR 原生词轴。
+- transcribe（兼容别名 whisper）输出原始 JSON，兼容 ASR 词轴路径使用 segments[].words[]；MFA_ENABLED=1 时不依赖 ASR 原生词轴。显式执行 `subtitle-translation transcribe`（或 `whisper`）若目标目录已存在 `.json` 会重新识别并原子覆盖（失败不破坏旧文件）；`pipeline` 内部续跑仍复用已有 `.json`。支持通过 `.env` 的 `ASR_PROVIDER=whisperx|parakeet|qwen_asr` 切换单引擎：
+  - `parakeet` 统一使用跨平台轻量 `onnx-asr`（默认 `nemo-parakeet-tdt-0.6b-v3`），支持 CPU/CUDA ONNXRuntime 与原生词级时间戳聚合（兼容 `MFA_ENABLED=0` 与 `MFA_ENABLED=1`），不依赖 NVIDIA NeMo。
+  - `qwen_asr` 支持本地 `qwen_asr`（默认不加载 ForcedAligner，可选 `QWEN_ASR_ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B` 输出词级时间戳）及外部 OpenAI/vLLM `/audio/transcriptions` 端点（`QWEN_ASR_BASE_URL` + 可选 `QWEN_ASR_API_KEY`，密钥绝不进入缓存指纹或输出 JSON）。
+  - Parakeet 与 Qwen-ASR 均采用纯标准库停顿感知长音频窗口切分（默认目标 25s / 上限 45s，严格 ≤ 55s 以满足 MFA 60s 窗口限制），输出遵循 `SourceResult v1` 摘要（写入 `_asr`）与标准 WhisperX 兼容 JSON，无缝对接 MFA、直连 API、AI Harness 与 Batch 调度（`batch_cache` 按引擎/模型/参数隔离指纹，generation/锁/原子 publish 协议不变）。
+  - 可执行 `subtitle-translation setup-asr parakeet|qwen_asr`（或 `setup.ps1 -InstallParakeet/-InstallQwenAsr`、`setup.sh --parakeet/--qwen-asr`）通过 `uv` 创建独立隔离引擎环境并原子注册至 `asr_runtime.json` 的 `providers` 节（不覆盖 `mfa` 节），由独立 JSON-lines stdio worker 调用，彻底避免 `qwen-asr`（`transformers==4.57.6`）与主 `.venv`（`whisperx` / `transformers 5.x`）的依赖冲突；未选引擎绝不 eager import，缺失运行时在 `pipeline`/`batch` 媒体阶段前 preflight 报错。详见 `docs/superpowers/specs/2026-12-12-parakeet-qwen-asr-integration.md`。
 - 场景检测只读取视频，输出 .scenes.json/.scenechange.txt，不修改字幕句段、词或事件时间；ffmpeg 使用项目配置解析，ffprobe 优先取同目录工具。.beautified.json 保留工作文件名兼容；时间源仅为原始 ASR 或后置 MFA。
 - glossary 位于翻译之前；存在非空 `glossary.md` 时普通 pipeline 与 batch 复用（batch 通过内部参数传递复用策略，不暴露 `.env` 变量），显式 `--only-glossary` 默认重建。生成失败写入的 metadata-only fallback 带 marker，不作为有效缓存，下次运行继续重试；marker 不进入翻译 prompt。网页证据另存 `.web_evidence.json`。显式 `--only-glossary` 还生成 `<base>.source_review.json` 指针及 `.asr_work/source_review/` 下的不可变术语/采用稿快照；原文审阅使用既有 glossary Provider，最多 8 项/批、120 秒/次、最多重试一次，失败逐项保留实际原文。该采用稿暂存但不覆盖 WhisperX JSON/词轴。默认 ASR 词轴路径只整理术语，不将未对齐的编辑稿套入旧轴；MFA 模式才在翻译前采用 source_review。
 - 默认和 MFA 模式均由 translate 分两次请求：先整句翻译，再用外置 `split_prompt.md` 断句；所有句段均参与，不提供边界/数学任务。SPLIT_ENABLED=0 保留整句；旧分段参数全部移除。

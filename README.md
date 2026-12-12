@@ -11,7 +11,8 @@
 - 🧠 **双语义引擎可选**：
   - **AI Harness 模式（`SEMANTIC_BACKEND=harness`）**：支持 `antigravity`（`agy`）、`codex`（OpenAI `codex`）与 `deepseek`（`@deepseek-ai/dsh`）三大厂商，复用各自 OAuth 订阅额度或 API 配置，具备原生联网搜证、长文全局一致性与自主调用本地门禁纠错能力。
   - **直连 API 模式（`SEMANTIC_BACKEND=api`，默认）**：保留完整的两阶段翻译（先整句翻译，再外置 `split_prompt.md` 断句）、Tavily 联网术语调研、可选 Chroma RAG、共享会话上下文压缩与 OpenRouter 公开目录窗口探测。
-- 🎯 **精准声学对轴（`MFA_ENABLED=1`）**：翻译后按来源 ASR 粗时间自动合并窗口（上限 60s / 12 单元、零额外 padding），单项目一次 corpus MFA 对齐（`num_jobs=1`），含词长/空洞声学保护与粗时间重叠协调；非英文或兼容模式可设 `MFA_ENABLED=0` 使用 WhisperX 词轴投影。
+- 🎯 **精准声学对轴（`MFA_ENABLED=1`）**：翻译后按来源 ASR 粗时间自动合并窗口（上限 60s / 12 单元、零额外 padding），单项目一次 corpus MFA 对齐（`num_jobs=1`），含词长/空洞声学保护与粗时间重叠协调；非英文或兼容模式可设 `MFA_ENABLED=0` 使用 ASR 原生词轴投影（WhisperX / Parakeet / Qwen ForcedAligner）。
+- 🎙️ **多 ASR 引擎兼容接入（`ASR_PROVIDER`）**：除默认 **WhisperX** 外，正式支持 **Parakeet TDT（`onnx-asr` 跨平台轻量后端）** 与 **Qwen3-ASR（本地隔离环境 + 可选 `Qwen3-ForcedAligner-0.6B` + 外部 vLLM/OpenAI HTTP 端点）**，内置长音频停顿窗口切分（满足 MFA 60s 上限），输出统一标准 JSON，无缝对接 MFA、直连 API、AI Harness 与 Batch 调度。
 - 📡 **实时透明可观测**：统一 Loguru 彩色终端 + 纯文本项目日志；Harness 模式下实时流式展示 `[Plan]`、`[Search]`、`[Think]`（长思考单行摘要，完整版归档至沙盒 `trace_*.md`）、`[Write]`、`[Gate]`、`[Reply]` 与 `[Done]`。
 - ⚡ **自动资源调度 Batch**：自动计算并发容量、NVENC 4 路池与 WhisperX 全局串行互斥、断点恢复（`.prepare.json` / `.asr.json` / `.asr.lock` / generation 原子发布）与两次 `Ctrl+C` 优雅/强杀控制。
 - 🛡️ **只读场景检测 & 独立纯译文校对**：场景检测仅生成 sidecar，绝不篡改字幕时间；支持独立 `subtitle-translation proofread` 只校对目标语言并原子发布。
@@ -60,6 +61,7 @@ HARNESS_MODEL=
 ```text
 subtitle-translation pipeline "URL"
 subtitle-translation batch "URL1" "URL2" --report "batch-result.json"
+subtitle-translation transcribe "video.mkv" --lang en
 subtitle-translation translate "video.json" --video "video.mkv" --lang en --target-lang zh
 subtitle-translation translate "video.json" --only-glossary
 subtitle-translation translate "video.json" --video "video.mkv" --only-scenes
@@ -67,6 +69,8 @@ subtitle-translation proofread "video.beautified.json"
 subtitle-translation proofread "video.beautified.json" --output-json "reviewed.beautified.json"
 subtitle-translation merge-ass "video.zh.ass" "video.en.ass"
 subtitle-translation setup-mfa
+subtitle-translation setup-asr parakeet
+subtitle-translation setup-asr qwen_asr
 ```
 
 - **极简 CLI 契约**：命令行只保留 URL、文件路径、语言、输出位置与 `--only-*`；开关与调优参数统一在 `.env` 配置（未知或已废弃开关会直接报错）。完整对照见 [CLI 与环境配置](docs/cli-and-env.md)。

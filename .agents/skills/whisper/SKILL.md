@@ -20,14 +20,15 @@ platform: Win + Linux
 ## 当前实现
 
 ```text
-subtitle-translation whisper "video.mkv"
+subtitle-translation transcribe "video.mkv"
+# 兼容旧别名：subtitle-translation whisper "video.mkv"
 ```
 
 实现位于 `core/subtitle_translation/stages.py`。
 
 ## 关键行为
 
-1. 若 `.json` 已存在，则直接跳过
+1. 显式执行 `subtitle-translation transcribe`（或 `whisper`）始终重新识别并原子覆盖已有 `.json`（`pipeline` 内部续跑则复用已有 `.json`）
 2. 先从视频提取单声道 `16k wav`
 3. 调用 `whisperx --output_format json`
 4. 输出 `<video>.json`

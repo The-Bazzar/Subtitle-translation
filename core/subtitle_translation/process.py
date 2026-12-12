@@ -145,15 +145,11 @@ def run_command(
         if process is not None:
             terminate_process_tree(process)
             process.wait()
-        for worker in pump_threads:
-            worker.join(timeout=2.0)
         return CommandResult(command, 124, "", str(error))
     except KeyboardInterrupt:
         if process is not None:
             terminate_process_tree(process)
             process.wait()
-        for worker in pump_threads:
-            worker.join(timeout=2.0)
         raise
     except FileNotFoundError as error:
         log("ERROR", "Managed process executable was not found")
