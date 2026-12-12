@@ -173,7 +173,7 @@ subtitle-translation setup-mfa --distribution Debian
 
 自动测试全量 mock 网络、LLM、yt-dlp、ffmpeg、WhisperX、MFA 与 Harness（真实媒体、安装矩阵与模型质量单独验收）。
 
-- 🆕 [v3.1.0 发布说明](docs/releases/v3.1.0.md) · [v3.0.0](docs/releases/v3.0.0.md) · [AI Harness 语义子工作流设计](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)
+- 🆕 [v3.2.0 发布说明](docs/releases/v3.2.0.md) · [v3.1.0](docs/releases/v3.1.0.md) · [v3.0.0](docs/releases/v3.0.0.md) · [Parakeet / Qwen3-ASR 接入设计](docs/superpowers/specs/2026-12-12-parakeet-qwen-asr-integration.md) · [AI Harness 语义子工作流设计](docs/superpowers/specs/2026-12-09-ai-harness-semantic-workflow.md)
 - 📜 [迁移说明 (MIGRATION)](MIGRATION.md) · [v2.1.3](docs/releases/v2.1.3.md) · [v2.1.2](docs/releases/v2.1.2.md) · [v2.1.1](docs/releases/v2.1.1.md)
 - 🧭 [CLI 与环境配置](docs/cli-and-env.md) · [MFA 安装配置](docs/mfa-installation-preferences.md) · [运行日志](docs/logging.md)
 - 🏛️ [技术与协作约束 (AGENTS)](AGENTS.md) · [协作纪律 (DISCIPLINE)](DISCIPLINE.md) · [2.1 架构基线](docs/v2.1-architecture.md) · [Python CLI 设计不变量](docs/superpowers/specs/2026-08-21-python-cli-rewrite-design.md)
