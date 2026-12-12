@@ -175,6 +175,23 @@ def _sanitize_words(
             }
         )
         prev_end = end
+    # Aligners with coarse frame strides (e.g. Qwen3-ForcedAligner 80ms frames) can emit
+    # start == end for very short function words ("the", "to"). Give such single-frame hits
+    # a tiny positive duration within the frame without overlapping the next word.
+    for idx, entry in enumerate(sanitized):
+        if entry["end"] <= entry["start"]:
+            next_start = sanitized[idx + 1]["start"] if idx + 1 < len(sanitized) else seg_end
+            limit = max(entry["start"], min(seg_end, next_start))
+            if limit > entry["start"]:
+                entry["end"] = round(min(limit, entry["start"] + 0.02), 4)
+            else:
+                # Adjacent word also starts at this exact timestamp; shift by 1ms if room allows.
+                nudged = round(entry["start"] + 0.001, 4)
+                if idx + 1 < len(sanitized) and sanitized[idx + 1]["end"] > nudged:
+                    entry["end"] = nudged
+                    sanitized[idx + 1]["start"] = nudged
+                elif nudged <= seg_end:
+                    entry["end"] = nudged
     return sanitized
 
 
@@ -224,24 +241,67 @@ def _sentence_char_spans(text: str, language: str) -> list[tuple[int, int]]:
 
 
 def _locate_word_char_spans(text: str, words: Sequence[dict[str, Any]]) -> list[tuple[int, int]] | None:
-    spans: list[tuple[int, int]] = []
-    cursor = 0
-    length = len(text)
+    """Locate each word's character span in `text`, tolerating stripped punctuation.
+
+    Aligners like `Qwen3-ForcedAligner` emit bare words without trailing punctuation
+    (e.g. `Systems` for `Systems,`, `today` for `today.`, `2000` for `$2,000`).
+    Aligning on alphanumeric characters and attaching adjacent punctuation preserves
+    verbatim display text while allowing clean sentence cuts at punctuation boundaries.
+    """
+    alnum_chars: list[tuple[int, str]] = [
+        (idx, ch.casefold()) for idx, ch in enumerate(text) if ch.isalnum()
+    ]
+    total_alnum = len(alnum_chars)
+    alnum_pos = 0
+    core_spans: list[tuple[int, int]] = []
+
     for word in words:
         token = word["word"]
-        while cursor < length and text[cursor].isspace():
-            cursor += 1
-        pos = text.find(token, cursor)
-        if pos == -1:
+        token_alnum = "".join(ch.casefold() for ch in token if ch.isalnum())
+        if not token_alnum:
+            # Pure-punctuation token: anchor after previous word (or start of text).
+            anchor = core_spans[-1][1] if core_spans else 0
+            pos = text.find(token, anchor)
+            if pos == -1:
+                return None
+            core_spans.append((pos, pos + len(token)))
+            continue
+        start_char: int | None = None
+        end_char: int | None = None
+        matched = ""
+        while alnum_pos < total_alnum and len(matched) < len(token_alnum):
+            char_idx, folded = alnum_chars[alnum_pos]
+            if not token_alnum.startswith(matched + folded):
+                return None
+            if start_char is None:
+                start_char = char_idx
+            end_char = char_idx + 1
+            matched += folded
+            alnum_pos += 1
+        if matched != token_alnum or start_char is None or end_char is None:
             return None
-        # Reject jumping across non-whitespace characters (keeps exact character alignment).
-        if text[cursor:pos].strip():
-            return None
-        spans.append((pos, pos + len(token)))
-        cursor = pos + len(token)
-    if text[cursor:].strip():
+        core_spans.append((start_char, end_char))
+
+    if alnum_pos != total_alnum or len(core_spans) != len(words):
         return None
-    return spans
+
+    # Expand spans to absorb adjacent leading/trailing punctuation without crossing whitespace.
+    expanded: list[list[int]] = [[start, end] for start, end in core_spans]
+    if expanded:
+        expanded[0][0] = 0
+        expanded[-1][1] = len(text)
+    for idx in range(len(expanded) - 1):
+        left_end = expanded[idx][1]
+        right_start = expanded[idx + 1][0]
+        if left_end >= right_start:
+            continue
+        gap = text[left_end:right_start]
+        first_ws = next((pos for pos, ch in enumerate(gap) if ch.isspace()), None)
+        if first_ws is not None:
+            last_ws = max(pos for pos, ch in enumerate(gap) if ch.isspace())
+            expanded[idx][1] = left_end + first_ws
+            expanded[idx + 1][0] = left_end + last_ws + 1
+    return [(start, end) for start, end in expanded]
 
 
 def _split_long_unpunctuated_slice(
@@ -271,7 +331,9 @@ def _split_long_unpunctuated_slice(
         if left_dur < _PAUSE_SPLIT_MIN_SIDE_SECONDS or right_dur < _PAUSE_SPLIT_MIN_SIDE_SECONDS:
             continue
         gap = words[idx]["start"] - words[idx - 1]["end"]
-        is_clause = words[idx - 1]["word"].endswith(_CLAUSE_PUNCT)
+        origin = word_spans[0][0]
+        prev_display = text[word_spans[idx - 1][0] - origin : word_spans[idx - 1][1] - origin].rstrip()
+        is_clause = prev_display.endswith(_CLAUSE_PUNCT) or words[idx - 1]["word"].endswith(_CLAUSE_PUNCT)
         eligible = gap >= _PAUSE_SPLIT_MIN_GAP or (
             duration > _PAUSE_SPLIT_CLAUSE_DURATION and is_clause and gap >= _PAUSE_SPLIT_CLAUSE_GAP
         )
@@ -321,10 +383,17 @@ def split_window_into_sentence_segments(
     if word_spans is None:
         return []
 
+    # Attach verbatim display text (including punctuation/currency like "$2,000,") to each word
+    # so downstream word-boundary matching stays 100% consistent with `segment.text`.
+    display_words: list[dict[str, Any]] = []
+    for entry, (w_start, w_end) in zip(words, word_spans):
+        display_token = cleaned[w_start:w_end].strip() or entry["word"]
+        display_words.append({**entry, "word": display_token})
+
     sentence_spans = _sentence_char_spans(cleaned, language)
     cut_indices: list[int] = [0]
     word_cursor = 0
-    total_words = len(words)
+    total_words = len(display_words)
     for _span_start, span_end in sentence_spans[:-1]:
         while word_cursor < total_words and word_spans[word_cursor][1] <= span_end:
             word_cursor += 1
@@ -340,7 +409,7 @@ def split_window_into_sentence_segments(
 
     segments: list[dict[str, Any]] = []
     for start_idx, end_idx in zip(cut_indices, cut_indices[1:]):
-        slice_words = words[start_idx:end_idx]
+        slice_words = display_words[start_idx:end_idx]
         slice_spans = word_spans[start_idx:end_idx]
         if not slice_words:
             continue

@@ -261,6 +261,32 @@ class ParakeetOnnxAsrTests(unittest.TestCase):
         ko_segs = split_window_into_sentence_segments(text, words, "ko")
         self.assertEqual(len(ko_segs), 3)
 
+        # Punctuation-stripped aligner words (like Qwen3-ForcedAligner) still split cleanly at sentences.
+        qwen_text = "Epix Imaging Systems, released in 1996 for $2,000. Some details were lost!"
+        qwen_words = [
+            {"word": "Epix", "start": 0.0, "end": 0.4},
+            {"word": "Imaging", "start": 0.4, "end": 0.8},
+            {"word": "Systems", "start": 0.8, "end": 1.3},
+            {"word": "released", "start": 1.4, "end": 1.8},
+            {"word": "in", "start": 1.8, "end": 1.9},
+            {"word": "1996", "start": 1.9, "end": 2.4},
+            {"word": "for", "start": 2.4, "end": 2.6},
+            {"word": "2000", "start": 2.6, "end": 3.1},
+            {"word": "Some", "start": 3.5, "end": 3.8},
+            {"word": "details", "start": 3.8, "end": 4.2},
+            {"word": "were", "start": 4.2, "end": 4.4},
+            {"word": "lost", "start": 4.4, "end": 4.8},
+        ]
+        qwen_segs = split_window_into_sentence_segments(qwen_text, qwen_words, "en")
+        self.assertEqual([s["text"] for s in qwen_segs], [
+            "Epix Imaging Systems, released in 1996 for $2,000.",
+            "Some details were lost!",
+        ])
+        self.assertAlmostEqual(qwen_segs[0]["end"], 3.1, places=3)
+        self.assertAlmostEqual(qwen_segs[1]["start"], 3.5, places=3)
+        for idx, s in enumerate(qwen_segs, 1):
+            t.source_word_boundaries(t.TranscriptSegment.from_json(idx, s))
+
     def test_parakeet_rejects_malformed_outputs(self):
         window = AudioWindow("win_0001", 0, 16000 * 5, 16000)
         with self.assertRaises(TypeError):
