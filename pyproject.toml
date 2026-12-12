@@ -20,6 +20,15 @@ dependencies = [
 asr = [
     "whisperx @ git+https://github.com/m-bain/whisperx.git",
 ]
+parakeet = [
+    "onnx-asr[hub]>=0.7.0",
+    "onnxruntime>=1.18.0",
+]
+qwen-asr = [
+    "qwen-asr>=0.0.6",
+    "transformers==4.57.6",
+    "accelerate>=1.0.0",
+]
 
 [project.scripts]
 subtitle-translation = "subtitle_translation.cli:main"
@@ -30,7 +39,13 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "core"}
-packages = ["subtitle_translation", "subtitle_translation.examples", "subtitle_translation.harness"]
+packages = [
+    "subtitle_translation",
+    "subtitle_translation.asr",
+    "subtitle_translation.asr.backends",
+    "subtitle_translation.examples",
+    "subtitle_translation.harness",
+]
 py-modules = [
     "batch",
     "batch_cache",

@@ -1277,8 +1277,8 @@ class StandaloneWhisperScriptTests(unittest.TestCase):
         powershell = (ROOT / "scripts" / "whisper.ps1").read_text(encoding="utf-8")
         bash = (ROOT / "scripts" / "whisper.sh").read_text(encoding="utf-8")
 
-        self.assertIn(" whisper ", powershell)
-        self.assertIn(" whisper ", bash)
+        self.assertIn(" transcribe ", powershell)
+        self.assertIn(" transcribe ", bash)
         stages = (ROOT / "core" / "subtitle_translation" / "stages.py").read_text(encoding="utf-8")
         self.assertIn("OUTPUT_JSON=", stages)
         self.assertNotIn(".asr.json", powershell)

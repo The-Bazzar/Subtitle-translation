@@ -24,10 +24,12 @@ class PythonCliTests(unittest.TestCase):
                 "merge-ass",
                 "download",
                 "prepare-video",
+                "transcribe",
                 "whisper",
                 "burn",
                 "init",
                 "setup-mfa",
+                "setup-asr",
             },
         )
 
@@ -66,6 +68,16 @@ class PythonCliTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         merge.assert_called_once_with(["zh.ass", "en.ass"])
+
+    def test_transcribe_and_whisper_alias_dispatch_to_same_stage(self):
+        from subtitle_translation import cli
+
+        with mock.patch.object(cli.stages, "main_transcribe", return_value=0) as transcribe:
+            self.assertEqual(cli.main(["transcribe", "video.mkv", "--lang", "en"]), 0)
+            self.assertEqual(cli.main(["whisper", "video.mkv", "--lang", "en"]), 0)
+
+        self.assertEqual(transcribe.call_count, 2)
+        transcribe.assert_called_with(["video.mkv", "--lang", "en"])
 
     def test_project_config_prefers_process_environment(self):
         with tempfile.TemporaryDirectory() as directory:

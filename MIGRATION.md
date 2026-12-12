@@ -1,5 +1,19 @@
 # Migration
 
+## 3.2.0 (Unreleased)
+
+### 新增 Parakeet (`onnx-asr`) 与 Qwen3-ASR 兼容接入
+
+新增单引擎 ASR 切换入口 `ASR_PROVIDER=whisperx|parakeet|qwen_asr`（默认 `whisperx`，现有用户零破坏性变更），并新增 `subtitle-translation setup-asr parakeet|qwen_asr` 用于通过 `uv` 安装独立隔离的引擎运行环境（注册在 `asr_runtime.json` 的 `providers` 字段，与现有 `mfa` 字段和平共存）。
+
+- **Parakeet（`ASR_PROVIDER=parakeet`）**：基于跨平台轻量 `onnx-asr`（默认 `nemo-parakeet-tdt-0.6b-v3`，自动映射 `nvidia/parakeet-tdt-0.6b-v3`），支持 CPU/CUDA ONNXRuntime 与词级时间戳聚合，无需安装 NVIDIA NeMo。
+- **Qwen3-ASR（`ASR_PROVIDER=qwen_asr`）**：
+  - **本地模式**：通过独立隔离环境运行官方 `qwen-asr`（绑定 `transformers==4.57.6`，不与主 `.venv` 的 WhisperX/`transformers 5.x` 冲突）；可选配置 `QWEN_ASR_ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B` 输出词级时间戳。
+  - **外部 HTTP/vLLM 模式**：配置 `QWEN_ASR_BASE_URL`（及可选 `QWEN_ASR_API_KEY`）即可直连外部兼容 `/audio/transcriptions` 端点，无需本地安装模型依赖。
+- **子命令更名**：原 `subtitle-translation whisper` 更名为 `subtitle-translation transcribe` 以避免多引擎歧义，原 `whisper` 子命令及 `scripts/whisper.*` 保留为兼容别名自动转发至 `transcribe`。
+- **长音频切分与流水线兼容**：内置停顿感知窗口切分（默认 25s 目标 / 45s 上限，严格 ≤ 55s），输出标准 JSON 与 `_asr` 溯源元数据（含 `SourceResult v1` 摘要），完整兼容 `pipeline`、`batch`（独立缓存指纹，绝不含 API key）、窗口化 MFA、直连 API 与 AI Harness。
+- 详见 [CLI/环境配置](docs/cli-and-env.md)、[README](README.md) 与 [Parakeet/Qwen-ASR 接入设计](docs/superpowers/specs/2026-12-12-parakeet-qwen-asr-integration.md)。
+
 ## 3.0.0
 
 ### 新增 AI Harness 语义后端（首期支持 Google Antigravity `agy`）

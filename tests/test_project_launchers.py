@@ -35,7 +35,7 @@ class ProjectLauncherTests(unittest.TestCase):
             "pipeline": "pipeline",
             "download": "download",
             "prepare-video": "prepare-video",
-            "whisper": "whisper",
+            "whisper": "transcribe",
             "ffmpeg-burn": "burn",
             "mpv-burn": "burn",
             "translate_srt": "translate",

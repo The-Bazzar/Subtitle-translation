@@ -19,11 +19,12 @@ help 打印全部子命令的真实参数帮助，不运行模型、下载、安
 | proofread | 已完成的翻译工作 JSON、--output-json、--output、--template、--glossary、--source-lang/--lang、--target-lang |
 | download | URL、--project-dir |
 | prepare-video | 原片路径、--project-dir |
-| whisper | 视频路径、--lang/--source-lang、--project-dir |
+| transcribe | 视频路径、--lang/--source-lang、--project-dir（自动分派至 `ASR_PROVIDER` 配置的引擎；每次显式运行均重新识别并覆盖已有 `.json`；原 `whisper` 保留为兼容别名） |
 | burn | 视频/字幕路径、--sub-file、--output、--project-dir |
 | merge-ass | 两份 ASS 路径、--output |
 | init | --directory |
 | setup-mfa | Windows 默认原生；--distribution 显式选择已有 WSL 发行版 |
+| setup-asr | `parakeet` / `qwen_asr`、--device（auto/cuda/cuda128/cpu）、--python、--project-dir（创建隔离 `uv` 引擎环境并写入 `asr_runtime.json`） |
 
 全局 --project-dir 仍用于选择配置根，不改变输出根。语言等项目参数可覆盖配置对应默认值。only 模式保留：显式选择 only-scenes/only-glossary 时执行所选阶段，不因 pipeline 对应 skip 配置而变成空操作。内部候选工作 JSON 路径仍供 batch 协调器使用。
 
@@ -37,13 +38,14 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 
 以下参数不再解析：--mfa/--no-mfa、--proofread/--no-proofread、--no-split、所有 --skip-*、--quiet、--force、--dry-run、--batch-size、分段/场景调优参数、provider/model/device/编码器调优和任意额外 burn argv。旧参数直接报错，不提供静默兼容。
 
-`.env.example` 仅保留日常最常用的 **30 个常见参数**；其余有效的高级调优、工具路径与细粒度阶段控制参数**不在模板中展示**，但代码完整支持读取，按需手写进 `.env` 或进程环境即可生效。
+`.env.example` 仅保留日常最常用的 **31 个常见参数**；其余有效的高级调优、工具路径与细粒度阶段控制参数**不在模板中展示**，但代码完整支持读取，按需手写进 `.env` 或进程环境即可生效。
 
 ### 常见参数（包含在 `.env.example` 中）
 
 | 配置 | 默认值 | 作用 |
 |---|---|---|
-| `WHISPER_MODEL` / `WHISPER_DEVICE` | `large-v3-turbo` / 留空 | ASR 模型与推理设备（留空自动探测 NVIDIA GPU） |
+| `ASR_PROVIDER` | `whisperx` | 语音识别引擎：`whisperx`（默认）、`parakeet`（`onnx-asr`）或 `qwen_asr`（本地 `qwen_asr` 或外部 HTTP/vLLM 端点） |
+| `WHISPER_MODEL` / `WHISPER_DEVICE` | `large-v3-turbo` / 留空 | WhisperX 默认模型与推理设备（留空自动探测 NVIDIA GPU） |
 | `HF_TOKEN` | 留空 | Hugging Face token，提升模型下载速率 |
 | `MFA_ENABLED` | 模板 `1` | 默认常开翻译后窗口化 MFA（仅英文源文，需先 `setup-mfa`）；`0` 为 ASR 词轴兼容模式 |
 | `SOURCE_LANG` / `TARGET_LANG` | 留空 / `zh` | 源/目标语言（ISO 代码或语言名），输出后缀规范为 ISO 639 |
@@ -69,6 +71,12 @@ proofread <base>.beautified.json 明确校对已有目标文本，每次重跑�
 | `DSH_PERMISSION_MODE` | `workspace-write` | DeepSeek Harness 权限预设：`workspace-write`（默认；Windows 下自动为隔离 `job_dir` 补齐当前用户完全控制 ACE）或 `danger-full-access`（仅非 NTFS / 无法启用 ACL 沙箱时显式开启） |
 | `CODEX_SANDBOX_MODE` | `workspace-write` | OpenAI Codex 沙箱预设：`workspace-write`（默认；保留用户 `~/.codex/config.toml` 的 `[windows] sandbox` 与默认模型设置，并在工作区写模式下开启联网）或 `danger-full-access`（仅当工作目录位于 Windows 个人配置目录受限路径、非 NTFS 卷或受限容器时显式开启） |
 | `WHISPER_ALIGN_MODEL` | 留空（按语言自动） | 自定义 WhisperX 对齐模型（如 `facebook/mms-1b-fl102`） |
+| `ASR_MODEL` / `ASR_DEVICE` | 留空 | 跨引擎统一模型与设备覆盖（`ASR_MODEL` 优先于各引擎专用模型；`ASR_DEVICE` 优先于 `WHISPER_DEVICE`） |
+| `PARAKEET_MODEL` / `PARAKEET_QUANTIZATION` | `nemo-parakeet-tdt-0.6b-v3` / 留空 | Parakeet `onnx-asr` 模型（自动映射 `nvidia/parakeet-tdt-0.6b-v3`）与可选量化（如 `int8`） |
+| `QWEN_ASR_MODEL` | `Qwen/Qwen3-ASR-1.7B` | Qwen3-ASR 模型 ID（如 `Qwen/Qwen3-ASR-0.6B` / `Qwen/Qwen3-ASR-1.7B`） |
+| `QWEN_ASR_ALIGNER_MODEL` | 留空（不加载） | 可选本地 Qwen3 强制对齐模型（如 `Qwen/Qwen3-ForcedAligner-0.6B`），用于输出词级时间戳（兼容 `MFA_ENABLED=0` 或非英语） |
+| `QWEN_ASR_BASE_URL` / `QWEN_ASR_API_KEY` / `QWEN_ASR_TIMEOUT` | 留空 / 留空 / `300` | 外部兼容 OpenAI/vLLM 的 `/audio/transcriptions` 端点地址、可选 Bearer 密钥与单窗口超时秒数（配置 `QWEN_ASR_BASE_URL` 时走 HTTP 推理，无需本地安装 `qwen-asr`） |
+| `ASR_WINDOW_TARGET_SECONDS` / `ASR_WINDOW_MAX_SECONDS` | `25` / `45` | Parakeet / Qwen-ASR 长音频停顿切分目标与上限秒数（上限 ≤ 55s，确保满足 MFA 60s 窗口约束） |
 | `TORCH_BACKEND` | `auto` | `setup` 安装及设备回退后端（`auto` / `cuda128` / `cpu`） |
 | `TRANSLATE_BATCH_SIZE` | `20` | 每次整句翻译请求的句段数（须为正整数） |
 | `PROOFREAD_BATCH_SIZE` | `TRANSLATE_BATCH_SIZE // 2`（默认 `10`） | 按 event 数量预算组织校对完整句（须为正整数） |

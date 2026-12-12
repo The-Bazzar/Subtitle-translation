@@ -8,14 +8,17 @@ if [ ! -x "$PYTHON_BIN" ]; then
     exit 127
 fi
 if [ "$#" -lt 1 ]; then
-    echo "Usage: $0 <pipeline|batch|translate|merge-ass|download|prepare-video|whisper|burn|init> [args...]" >&2
+    echo "Usage: $0 <pipeline|batch|translate|merge-ass|download|prepare-video|transcribe|burn|init> [args...]" >&2
     exit 2
 fi
 TARGET="$1"
 shift
 case "$TARGET" in
-    pipeline|batch|translate|download|prepare-video|whisper|burn|init)
+    pipeline|batch|translate|download|prepare-video|transcribe|burn|init)
         COMMAND="$TARGET"
+        ;;
+    whisper)
+        COMMAND=transcribe
         ;;
     translate_srt|translate-srt)
         COMMAND=translate

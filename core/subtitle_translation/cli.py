@@ -24,15 +24,22 @@ COMMANDS = (
     "merge-ass",
     "download",
     "prepare-video",
-    "whisper",
+    "transcribe",
     "burn",
     "init",
     "setup-mfa",
+    "setup-asr",
 )
 
 
-def _forwarding_command(subparsers, name: str, help_text: str) -> None:
-    command = subparsers.add_parser(name, help=help_text)
+def _forwarding_command(
+    subparsers,
+    name: str,
+    help_text: str,
+    *,
+    aliases: Sequence[str] = (),
+) -> None:
+    command = subparsers.add_parser(name, aliases=list(aliases), help=help_text)
     command.add_argument("args", nargs=argparse.REMAINDER)
 
 
@@ -52,9 +59,15 @@ def build_parser() -> argparse.ArgumentParser:
     _forwarding_command(subparsers, "merge-ass", "Merge source and target ASS files")
     _forwarding_command(subparsers, "download", "Download a video and its metadata")
     _forwarding_command(subparsers, "prepare-video", "Create the timestamp-stabilized edit video")
-    _forwarding_command(subparsers, "whisper", "Run WhisperX and create a word-level JSON")
+    _forwarding_command(
+        subparsers,
+        "transcribe",
+        "Run ASR (WhisperX / Parakeet / Qwen3-ASR) and create transcript JSON",
+        aliases=("whisper",),
+    )
     _forwarding_command(subparsers, "burn", "Burn an ASS subtitle into a video with ffmpeg")
     _forwarding_command(subparsers, "setup-mfa", "Install the managed English MFA tool environment")
+    _forwarding_command(subparsers, "setup-asr", "Install an isolated managed ASR runtime (parakeet / qwen_asr)")
     init_parser = subparsers.add_parser("init", help="Create missing project configuration files")
     init_parser.add_argument("--directory", default=".", help="Project configuration directory")
     return parser
@@ -156,14 +169,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return stages.main_download(command_args)
     if command == "prepare-video":
         return stages.main_prepare_video(command_args)
-    if command == "whisper":
-        return stages.main_whisper(command_args)
+    if command in {"transcribe", "whisper"}:
+        return stages.main_transcribe(command_args)
     if command == "burn":
         return stages.main_burn(command_args)
     if command == "setup-mfa":
         from . import mfa_setup
 
         return _normalize_result(mfa_setup.main(command_args))
+    if command == "setup-asr":
+        from .asr import runtime as asr_runtime
+
+        return _normalize_result(asr_runtime.main(command_args))
     if command == "_harness-tool":
         from .harness import arbiter
 

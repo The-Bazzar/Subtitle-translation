@@ -32,6 +32,12 @@ def resolve_harness_provider(values: Mapping[str, str]) -> str:
     return value or "antigravity"
 
 
+def resolve_asr_provider(values: Mapping[str, str]) -> str:
+    from .asr.schema import normalize_asr_provider
+
+    return normalize_asr_provider(values.get("ASR_PROVIDER", ""))
+
+
 def resolve_positive_int(values: Mapping[str, str], key: str, default: int) -> int:
     raw = str(values.get(key, "")).strip()
     if not raw:

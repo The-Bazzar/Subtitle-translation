@@ -7,8 +7,10 @@ from typing import Sequence
 
 import translate_srt
 
+from .asr import AsrSettings, preflight_asr
 from .config import (
     ProjectConfig,
+    resolve_asr_provider,
     resolve_harness_provider,
     resolve_mfa_enabled,
     resolve_semantic_backend,
@@ -93,7 +95,8 @@ def pipeline_stage_plan(args: argparse.Namespace) -> list[str]:
         stages.append("download")
     stages.append("prepare")
     if not args.skip_whisper:
-        stages.append("whisper")
+        asr_provider = getattr(args, "asr_provider", "whisperx")
+        stages.append("whisper" if asr_provider == "whisperx" else f"asr({asr_provider})")
     if args.skip_translate:
         stages.append("existing_ass")
     elif getattr(args, "semantic_backend", "api") == "harness":
@@ -129,14 +132,16 @@ def run_pipeline(args: argparse.Namespace) -> int:
         args.mfa = resolve_mfa_enabled(None, config.values)
         args.semantic_backend = resolve_semantic_backend(config.values)
         args.harness_provider = resolve_harness_provider(config.values)
+        args.asr_provider = resolve_asr_provider(config.values)
+        asr_settings = AsrSettings.from_environment(config.values, project_dir=config.project_dir)
     except ValueError as error:
         log("ERROR", f'Error: {error}')
         return 2
     _apply_env_skip_defaults(args, config)
     args.dry_run = config.flag("DRY_RUN")
-    args.model = config.get("WHISPER_MODEL", "")
+    args.model = config.get("ASR_MODEL", "").strip() or (config.get("WHISPER_MODEL", "") if args.asr_provider == "whisperx" else "")
     args.align_model = config.get("WHISPER_ALIGN_MODEL", "")
-    args.device = config.get("WHISPER_DEVICE", "")
+    args.device = config.get("ASR_DEVICE", "").strip() or config.get("WHISPER_DEVICE", "")
     args.ovcopts = config.get("BURN_OVCOPTS", "")
     args.res = config.get("BURN_RES", "")
     if args.source_lang:
@@ -147,6 +152,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
         print("[DRY RUN] Python pipeline stages:")
         print(f"  {' -> '.join(pipeline_stage_plan(args))}")
         return 0
+    if not args.skip_whisper and args.asr_provider != "whisperx":
+        try:
+            preflight_asr(asr_settings)
+        except (OSError, ValueError) as error:
+            log("ERROR", f'Error: ASR preflight failed: {error}')
+            return 2
     if getattr(args, "mfa", False) and not args.skip_translate:
         from .mfa import MfaRuntime
 
