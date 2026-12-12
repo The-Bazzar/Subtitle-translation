@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib
 import json
@@ -780,13 +781,11 @@ def _worker_main(
                     final_result = dict(aligned)
                     final_result["language"] = detected_language
                     if "_asr" not in final_result:
-                        try:
+                        with contextlib.suppress(OSError, UnicodeError, json.JSONDecodeError, AttributeError):
                             sidecar_payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
                             sidecar_asr = (sidecar_payload.get("result") or {}).get("_asr")
                             if isinstance(sidecar_asr, dict):
                                 final_result["_asr"] = sidecar_asr
-                        except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
-                            pass
                     output_path = write_aligned_candidate_json(
                         sidecar_path,
                         input_generation,

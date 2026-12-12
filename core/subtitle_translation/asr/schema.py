@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import shutil
@@ -109,18 +110,14 @@ def _parse_iso_language(raw: str) -> str:
     lowered = cleaned.lower()
     if lowered in QWEN_LANGUAGE_TO_ISO:
         return QWEN_LANGUAGE_TO_ISO[lowered]
-    try:
+    with contextlib.suppress(ValueError):
         parsed = langcodes.Language.get(cleaned.replace("_", "-"), normalize=True)
         if parsed.is_valid() and parsed.language and parsed.language != "und":
             return parsed.language.lower()
-    except ValueError:
-        pass
-    try:
+    with contextlib.suppress(LookupError):
         found = langcodes.find(cleaned)
         if found.language and found.language != "und":
             return found.language.lower()
-    except LookupError:
-        pass
     return ""
 
 

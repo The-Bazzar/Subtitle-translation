@@ -10,10 +10,10 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock as mock
 import urllib.error
 import wave
 from pathlib import Path
-from unittest import mock
 
 import batch_runtime
 import translate_srt as t
@@ -28,9 +28,7 @@ from subtitle_translation.asr import (
     load_managed_provider_runtime,
     normalize_asr_provider,
     normalize_parakeet_model,
-    normalize_source_results_to_transcript,
     plan_audio_windows,
-    preflight_asr,
     qwen_language_to_iso,
     sanitize_endpoint_for_identity,
 )

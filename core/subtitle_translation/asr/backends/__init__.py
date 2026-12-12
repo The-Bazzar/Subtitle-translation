@@ -104,12 +104,18 @@ class SubprocessAsrClient:
 class ManagedAsrBackend:
     """Shared lifecycle, windowing, pass-through align, and cleanup for ASR backends."""
 
-    def __init__(self, settings: AsrSettings, *, alignment_language: str = "") -> None:
+    def __init__(
+        self,
+        settings: AsrSettings,
+        *,
+        alignment_language: str = "",
+        runtime_version: str = "",
+    ) -> None:
         self._settings = settings
         self._alignment_only = bool(alignment_language)
         self._model: Any = None
         self._client: SubprocessAsrClient | None = None
-        self._runtime_version = ""
+        self._runtime_version = runtime_version
 
     def _start_managed_worker(
         self,

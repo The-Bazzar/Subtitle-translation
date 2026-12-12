@@ -310,9 +310,8 @@ def _post_audio_transcription(
             )
         detail = ""
         try:
-            detail = error.read().decode("utf-8", errors="replace").strip()[:300]
-        except OSError:
-            pass
+            with contextlib.suppress(OSError):
+                detail = error.read().decode("utf-8", errors="replace").strip()[:300]
         finally:
             with contextlib.suppress(Exception):
                 error.close()
@@ -334,10 +333,13 @@ class QwenAsrBackend(ManagedAsrBackend):
     """Qwen3-ASR adapter supporting isolated/in-process `qwen_asr` and OpenAI/vLLM HTTP endpoints."""
 
     def __init__(self, settings: AsrSettings, *, alignment_language: str = "") -> None:
-        super().__init__(settings, alignment_language=alignment_language)
         self._http_mode = bool(settings.qwen_base_url)
+        super().__init__(
+            settings,
+            alignment_language=alignment_language,
+            runtime_version="http" if self._http_mode else "",
+        )
         self.capabilities = QWEN_HTTP_CAPABILITIES if self._http_mode else QWEN_LOCAL_CAPABILITIES
-        self._runtime_version = "http" if self._http_mode else ""
         if not self._alignment_only and not self._http_mode:
             self._load_local()
 

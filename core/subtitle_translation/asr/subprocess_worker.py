@@ -7,6 +7,7 @@ PYTHONPATH without importing the main CLI's `transformers` or `whisperx` package
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib.metadata
 import json
@@ -44,10 +45,8 @@ def _load_parakeet(config: dict[str, Any]) -> dict[str, Any]:
         import onnxruntime as ort
 
         if device.startswith("cuda") and hasattr(ort, "preload_dlls"):
-            try:
+            with contextlib.suppress(Exception):
                 ort.preload_dlls()
-            except Exception:
-                pass
         available = list(ort.get_available_providers())
         if device.startswith("cuda") and "CUDAExecutionProvider" in available:
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
@@ -82,10 +81,8 @@ def _load_parakeet(config: dict[str, Any]) -> dict[str, Any]:
     else:
         model = onnx_asr.load_model(model_name, **kwargs).with_timestamps()
     version = ""
-    try:
+    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         version = importlib.metadata.version("onnx-asr")
-    except importlib.metadata.PackageNotFoundError:
-        pass
     return {"provider": "parakeet", "model": model, "device": device, "runtime_version": version}
 
 
@@ -156,10 +153,8 @@ def _load_qwen(config: dict[str, Any]) -> dict[str, Any]:
         }
     model = Qwen3ASRModel.from_pretrained(model_name, **kwargs)
     version = ""
-    try:
+    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         version = importlib.metadata.version("qwen-asr")
-    except importlib.metadata.PackageNotFoundError:
-        pass
     return {
         "provider": "qwen_asr",
         "model": model,
@@ -227,13 +222,11 @@ def _unload(state: dict[str, Any] | None) -> None:
     state["model"] = None
     gc.collect()
     if device.startswith("cuda"):
-        try:
+        with contextlib.suppress(ImportError):
             import torch
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-        except ImportError:
-            pass
 
 
 def main() -> int:
