@@ -102,60 +102,45 @@ def normalize_parakeet_model(raw: str | None) -> str:
     return PARAKEET_MODEL_ALIASES.get(value.lower(), value)
 
 
-def iso_to_qwen_language(language: str | None) -> str | None:
-    raw = str(language or "").strip()
-    if not raw:
-        return None
-    lowered = raw.lower()
+def _parse_iso_language(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    lowered = cleaned.lower()
     if lowered in QWEN_LANGUAGE_TO_ISO:
-        return ISO_TO_QWEN_LANGUAGE[QWEN_LANGUAGE_TO_ISO[lowered]]
+        return QWEN_LANGUAGE_TO_ISO[lowered]
     try:
-        parsed = langcodes.Language.get(raw.replace("_", "-"), normalize=True)
+        parsed = langcodes.Language.get(cleaned.replace("_", "-"), normalize=True)
         if parsed.is_valid() and parsed.language and parsed.language != "und":
-            code = parsed.language.lower()
-            if code in ISO_TO_QWEN_LANGUAGE:
-                return ISO_TO_QWEN_LANGUAGE[code]
+            return parsed.language.lower()
     except ValueError:
         pass
     try:
-        found = langcodes.find(raw)
-        if found.language and found.language.lower() in ISO_TO_QWEN_LANGUAGE:
-            return ISO_TO_QWEN_LANGUAGE[found.language.lower()]
+        found = langcodes.find(cleaned)
+        if found.language and found.language != "und":
+            return found.language.lower()
     except LookupError:
         pass
-    return None
+    return ""
 
 
-def qwen_language_to_iso(native_language: str | None, *, fallback: str = "") -> str:
+def iso_to_qwen_language(language: str | None) -> str | None:
+    code = _parse_iso_language(str(language or ""))
+    return ISO_TO_QWEN_LANGUAGE.get(code) if code else None
+
+
+def qwen_language_to_iso(native_language: str | None, *, fallback: str = "", default: str = "en") -> str:
     raw = str(native_language or "").strip()
-    if raw:
-        # Never silently coerce mixed languages (e.g. "English, Chinese") to a single code.
-        if any(sep in raw for sep in (",", "/", ";", "+")):
-            raw = ""
-    if raw:
-        lowered = raw.lower()
-        if lowered in QWEN_LANGUAGE_TO_ISO:
-            return QWEN_LANGUAGE_TO_ISO[lowered]
-        try:
-            parsed = langcodes.Language.get(raw.replace("_", "-"), normalize=True)
-            if parsed.is_valid() and parsed.language and parsed.language != "und":
-                return parsed.language.lower()
-        except ValueError:
-            pass
-        try:
-            found = langcodes.find(raw)
-            if found.language and found.language != "und":
-                return found.language.lower()
-        except LookupError:
-            pass
+    # Never silently coerce mixed languages (e.g. "English, Chinese") to a single code.
+    if raw and not any(sep in raw for sep in (",", "/", ";", "+")):
+        code = _parse_iso_language(raw)
+        if code:
+            return code
     if fallback:
-        try:
-            parsed = langcodes.Language.get(fallback.strip().replace("_", "-"), normalize=True)
-            if parsed.is_valid() and parsed.language and parsed.language != "und":
-                return parsed.language.lower()
-        except ValueError:
-            pass
-    return "en"
+        code = _parse_iso_language(fallback)
+        if code:
+            return code
+    return default
 
 
 def sanitize_endpoint_for_identity(base_url: str) -> str:
@@ -164,6 +149,8 @@ def sanitize_endpoint_for_identity(base_url: str) -> str:
         return ""
     parts = urlsplit(raw)
     hostname = (parts.hostname or "").lower()
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
     netloc = f"{hostname}:{parts.port}" if parts.port else hostname
     path = parts.path.rstrip("/")
     return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
@@ -294,6 +281,35 @@ class SourceResult:
     error: str = ""
     schema_version: int = 1
 
+    @classmethod
+    def empty(
+        cls,
+        *,
+        provider: str,
+        backend: str,
+        model: str,
+        runtime_version: str,
+        window: AudioWindow,
+        requested_language: str,
+        native_language: str = "",
+    ) -> "SourceResult":
+        return cls(
+            source_id=f"{provider}:{window.input_id}",
+            provider=provider,
+            backend=backend,
+            model=model,
+            runtime_version=runtime_version,
+            input_id=window.input_id,
+            input_range=window.to_range_dict(),
+            requested_language=requested_language,
+            native_language=native_language,
+            text="",
+            native_segments=(),
+            native_words=(),
+            timing_basis="input_window",
+            status="empty",
+        )
+
     def summary_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
@@ -344,23 +360,16 @@ class AsrSettings:
         """Return cache/fingerprint options without secrets or API keys."""
         if self.provider == "whisperx":
             return {"batch_size": 8}
-        if self.provider == "parakeet":
-            options: dict[str, Any] = {
-                "provider": "parakeet",
-                "backend": "onnx_asr",
-                "window_target_seconds": self.window_target_seconds,
-                "window_max_seconds": self.window_max_seconds,
-            }
-            if self.parakeet_quantization:
-                options["quantization"] = self.parakeet_quantization
-            return options
-        options = {
-            "provider": "qwen_asr",
+        options: dict[str, Any] = {
+            "provider": self.provider,
             "backend": self.backend_name,
             "window_target_seconds": self.window_target_seconds,
             "window_max_seconds": self.window_max_seconds,
         }
-        if self.qwen_base_url:
+        if self.provider == "parakeet":
+            if self.parakeet_quantization:
+                options["quantization"] = self.parakeet_quantization
+        elif self.qwen_base_url:
             options["endpoint"] = sanitize_endpoint_for_identity(self.qwen_base_url)
         elif self.qwen_aligner_model:
             options["aligner_model"] = self.qwen_aligner_model

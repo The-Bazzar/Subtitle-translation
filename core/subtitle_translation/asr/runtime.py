@@ -60,15 +60,7 @@ def _validate_command(value: Any, label: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def load_managed_provider_runtime(project_dir: Path | str | None, provider: str) -> ManagedAsrRuntime | None:
-    """Return the registered managed runtime for `provider` from `asr_runtime.json`, if present."""
-    normalized = normalize_asr_provider(provider)
-    if normalized not in MANAGED_ASR_PROVIDERS or not project_dir:
-        return None
-    manifest_path = Path(project_dir) / "asr_runtime.json"
-    if not manifest_path.is_file():
-        return None
-    payload = read_json_object(manifest_path)
+def _parse_provider_runtime_from_payload(payload: dict[str, Any], normalized: str) -> ManagedAsrRuntime | None:
     if payload.get("schema_version") != ASR_RUNTIME_SCHEMA_VERSION:
         raise ValueError("unsupported asr_runtime.json schema_version")
     providers = payload.get("providers")
@@ -95,6 +87,17 @@ def load_managed_provider_runtime(project_dir: Path | str | None, provider: str)
         package_version=version,
         venv_dir=Path(venv_raw),
     )
+
+
+def load_managed_provider_runtime(project_dir: Path | str | None, provider: str) -> ManagedAsrRuntime | None:
+    """Return the registered managed runtime for `provider` from `asr_runtime.json`, if present."""
+    normalized = normalize_asr_provider(provider)
+    if normalized not in MANAGED_ASR_PROVIDERS or not project_dir:
+        return None
+    manifest_path = Path(project_dir) / "asr_runtime.json"
+    if not manifest_path.is_file():
+        return None
+    return _parse_provider_runtime_from_payload(read_json_object(manifest_path), normalized)
 
 
 def in_process_package_available(provider: str) -> bool:
@@ -252,7 +255,10 @@ def install_provider_runtime(
     manifest = read_json_object(destination) if destination.exists() else {"schema_version": ASR_RUNTIME_SCHEMA_VERSION}
     if manifest.get("schema_version") != ASR_RUNTIME_SCHEMA_VERSION:
         raise ValueError("cannot overwrite an unsupported asr_runtime.json manifest")
-    providers_section = dict(manifest.get("providers") or {})
+    raw_providers = manifest.get("providers")
+    if raw_providers is not None and not isinstance(raw_providers, dict):
+        raise ValueError("invalid providers section in asr_runtime.json")
+    providers_section = dict(raw_providers or {})
     providers_section[normalized] = {
         "profile": PROVIDER_PROFILES[normalized],
         "python_command": [str(python_exe.resolve())],
@@ -265,11 +271,10 @@ def install_provider_runtime(
     candidate = project_dir / f".asr_runtime.{uuid.uuid4().hex}.candidate.json"
     try:
         atomic_write_json(candidate, manifest)
-        # Verify the written manifest parses cleanly before promoting it.
-        verified_providers = read_json_object(candidate).get("providers", {})
-        if normalized not in verified_providers:
+        # Fully validate the written candidate before atomically promoting it.
+        if _parse_provider_runtime_from_payload(read_json_object(candidate), normalized) is None:
             raise ValueError("manifest verification failed")
-        atomic_write_json(destination, manifest)
+        os.replace(candidate, destination)
     finally:
         candidate.unlink(missing_ok=True)
     return destination

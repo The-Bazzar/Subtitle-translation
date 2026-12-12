@@ -147,7 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 main([name, "--help"])
             except SystemExit as error:
                 if error.code not in (None, 0):
-                    return int(error.code)
+                    return error.code if isinstance(error.code, int) else 1
         return 0
     if command == "translate":
         return _normalize_result(translate_srt.main(command_args, rerun_translation=True))

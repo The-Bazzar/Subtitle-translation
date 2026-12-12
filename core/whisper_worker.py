@@ -359,8 +359,9 @@ class _WhisperXBackend:
 
     def unload(self) -> None:
         self._model = None
+        self._metadata = None
         gc.collect()
-        if self._device == "cuda":
+        if str(self._device).lower().startswith("cuda"):
             import torch
 
             torch.cuda.empty_cache()

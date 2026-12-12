@@ -8,9 +8,7 @@ import json
 import os
 import re
 import signal
-import sys
 import threading
-import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -23,12 +21,14 @@ from subtitle_translation.artifacts import atomic_write_json, atomic_write_text
 from subtitle_translation.asr import AsrSettings, preflight_asr
 from subtitle_translation.config import (
     ProjectConfig,
+    read_env_file,
     resolve_asr_provider,
     resolve_harness_provider,
     resolve_mfa_enabled,
     resolve_positive_int,
     resolve_semantic_backend,
 )
+from subtitle_translation.notifications import emit_bell
 from subtitle_translation.stages import (
     burn_video,
     download_video,
@@ -59,17 +59,7 @@ from whisper_worker import (
 
 def emit_task_bell(kind: str, stream=None) -> None:
     """Emit a dependency-free terminal bell pattern without affecting task status."""
-    stream = stream if stream is not None else sys.stderr
-    delays = (0.08,) if kind == "success" else (0.18, 0.18)
-    try:
-        stream.write("\a")
-        stream.flush()
-        for delay in delays:
-            time.sleep(delay)
-            stream.write("\a")
-            stream.flush()
-    except (OSError, ValueError):
-        return
+    emit_bell(kind, stream=stream)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -131,17 +121,9 @@ def load_project_environment(
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     env = dict(os.environ if environ is None else environ)
-    env_path = script_dir / ".env"
-    if env_path.is_file():
-        with env_path.open("r", encoding="utf-8") as env_file:
-            for raw_line in env_file:
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                key = key.strip()
-                if key and key not in env:
-                    env[key] = value.strip()
+    for key, value in read_env_file(script_dir / ".env").items():
+        if key not in env:
+            env[key] = value
     return env
 
 

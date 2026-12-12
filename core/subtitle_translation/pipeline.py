@@ -55,7 +55,7 @@ def _translate_main(
     try:
         code = translate_srt.main(translate_args, stage_overrides=config.values)
     except SystemExit as error:
-        code = int(error.code or 0)
+        code = error.code if isinstance(error.code, int) else (1 if error.code else 0)
     finally:
         if old_project_dir is None:
             os.environ.pop("SUBTITLE_TRANSLATION_PROJECT_DIR", None)
@@ -178,7 +178,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         if not args.video:
             log("ERROR", 'Error: --video is required with --skip-download')
             return 2
-        download_result = StageResult.ok(render_video=str(Path(args.video).resolve()))
+        download_result = StageResult.ok(render_video=str(Path(args.video).expanduser().resolve()))
     else:
         if not args.url:
             log("ERROR", 'Error: URL is required')

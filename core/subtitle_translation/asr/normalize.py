@@ -9,7 +9,7 @@ from typing import Any
 
 import pysbd
 
-from .schema import SegmentTiming, SourceResult, WordTiming
+from .schema import SourceResult, WordTiming
 
 
 _PAUSE_SPLIT_MIN_DURATION = 15.0
@@ -31,6 +31,16 @@ def _finite_time(value: Any, label: str) -> float:
     if not math.isfinite(result):
         raise ValueError(f"{label} must be finite")
     return result
+
+
+def _parse_relative_timestamps(values: Sequence[float], label: str, window_start: float) -> list[float]:
+    parsed: list[float] = []
+    for idx, ts in enumerate(values):
+        rel = _finite_time(ts, f"token {label} #{idx}")
+        if rel < -0.001:
+            raise ValueError(f"negative token {label}: {rel}")
+        parsed.append(max(0.0, rel) + window_start)
+    return parsed
 
 
 def aggregate_subword_tokens_to_words(
@@ -59,21 +69,12 @@ def aggregate_subword_tokens_to_words(
     if not tokens:
         return []
 
-    parsed_starts: list[float] = []
-    for idx, ts in enumerate(timestamps):
-        rel = _finite_time(ts, f"token timestamp #{idx}")
-        if rel < -0.001:
-            raise ValueError(f"negative token timestamp: {rel}")
-        parsed_starts.append(max(0.0, rel) + window_start)
-
-    parsed_ends: list[float] | None = None
-    if end_timestamps is not None:
-        parsed_ends = []
-        for idx, ts in enumerate(end_timestamps):
-            rel = _finite_time(ts, f"token end_timestamp #{idx}")
-            if rel < -0.001:
-                raise ValueError(f"negative token end_timestamp: {rel}")
-            parsed_ends.append(max(parsed_starts[idx], max(0.0, rel) + window_start))
+    parsed_starts = _parse_relative_timestamps(timestamps, "timestamp", window_start)
+    parsed_ends = (
+        [max(start, end) for start, end in zip(parsed_starts, _parse_relative_timestamps(end_timestamps, "end_timestamp", window_start))]
+        if end_timestamps is not None
+        else None
+    )
 
     raw_spans: list[tuple[str, float, float]] = []
     for idx, token in enumerate(tokens):
@@ -177,21 +178,27 @@ def _sanitize_words(
         prev_end = end
     # Aligners with coarse frame strides (e.g. Qwen3-ForcedAligner 80ms frames) can emit
     # start == end for very short function words ("the", "to"). Give such single-frame hits
-    # a tiny positive duration within the frame without overlapping the next word.
+    # a tiny positive duration within the frame without overlapping adjacent words.
     for idx, entry in enumerate(sanitized):
-        if entry["end"] <= entry["start"]:
-            next_start = sanitized[idx + 1]["start"] if idx + 1 < len(sanitized) else seg_end
-            limit = max(entry["start"], min(seg_end, next_start))
-            if limit > entry["start"]:
-                entry["end"] = round(min(limit, entry["start"] + 0.02), 4)
-            else:
-                # Adjacent word also starts at this exact timestamp; shift by 1ms if room allows.
-                nudged = round(entry["start"] + 0.001, 4)
-                if idx + 1 < len(sanitized) and sanitized[idx + 1]["end"] > nudged:
-                    entry["end"] = nudged
-                    sanitized[idx + 1]["start"] = nudged
-                elif nudged <= seg_end:
-                    entry["end"] = nudged
+        if entry["end"] > entry["start"]:
+            continue
+        is_last = idx + 1 >= len(sanitized)
+        next_start = seg_end if is_last else sanitized[idx + 1]["start"]
+        limit = max(entry["start"], min(seg_end, next_start))
+        if limit > entry["start"]:
+            entry["end"] = round(min(limit, entry["start"] + 0.02), 4)
+            continue
+        nudged = round(entry["start"] + 0.001, 4)
+        if not is_last and sanitized[idx + 1]["end"] > nudged:
+            entry["end"] = nudged
+            sanitized[idx + 1]["start"] = nudged
+        elif is_last and nudged <= seg_end:
+            entry["end"] = nudged
+        else:
+            prev_floor = sanitized[idx - 1]["end"] if idx > 0 else seg_start
+            earlier = round(entry["start"] - 0.001, 4)
+            if earlier >= prev_floor:
+                entry["start"] = earlier
     return sanitized
 
 
@@ -202,6 +209,13 @@ def _words_cover_text(text: str, words: Sequence[dict[str, Any]]) -> bool:
     alnum_text = "".join(ch.casefold() for ch in text if ch.isalnum())
     alnum_words = "".join(ch.casefold() for ch in joined if ch.isalnum())
     return bool(alnum_text) and alnum_text == alnum_words
+
+
+def _trim_span(text: str, start: int, end: int) -> tuple[int, int] | None:
+    raw = text[start:end]
+    stripped_start = start + len(raw) - len(raw.lstrip())
+    stripped_end = end - (len(raw) - len(raw.rstrip()))
+    return (stripped_start, stripped_end) if stripped_start < stripped_end else None
 
 
 def _sentence_char_spans(text: str, language: str) -> list[tuple[int, int]]:
@@ -216,27 +230,19 @@ def _sentence_char_spans(text: str, language: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     if segmenter is not None:
         for item in segmenter.segment(text):
-            raw = text[item.start : item.end]
-            leading = len(raw) - len(raw.lstrip())
-            trailing = len(raw) - len(raw.rstrip())
-            start = item.start + leading
-            end = item.end - trailing
-            if start < end:
-                spans.append((start, end))
+            trimmed = _trim_span(text, item.start, item.end)
+            if trimmed is not None:
+                spans.append(trimmed)
     if not spans:
         cursor = 0
         for match in _FALLBACK_SENTENCE_SPLIT_RE.finditer(text):
-            part = text[cursor : match.start()]
-            if part.strip():
-                leading = len(part) - len(part.lstrip())
-                trailing = len(part) - len(part.rstrip())
-                spans.append((cursor + leading, match.start() - trailing))
+            trimmed = _trim_span(text, cursor, match.start())
+            if trimmed is not None:
+                spans.append(trimmed)
             cursor = match.end()
-        tail = text[cursor:]
-        if tail.strip():
-            leading = len(tail) - len(tail.lstrip())
-            trailing = len(tail) - len(tail.rstrip())
-            spans.append((cursor + leading, len(text) - trailing))
+        tail = _trim_span(text, cursor, len(text))
+        if tail is not None:
+            spans.append(tail)
     return spans or [(0, len(text))]
 
 
@@ -430,6 +436,35 @@ def split_window_into_sentence_segments(
     return segments
 
 
+def _emit_normalized_segments(
+    seg_text: str,
+    raw_words: Sequence[WordTiming],
+    *,
+    seg_start: float,
+    seg_end: float,
+    lang_code: str,
+    tighten_to_words: bool = False,
+) -> list[dict[str, Any]]:
+    words = _sanitize_words(raw_words, seg_start=seg_start, seg_end=seg_end)
+    if words and not _words_cover_text(seg_text, words):
+        words = []
+    if words:
+        split_segs = split_window_into_sentence_segments(seg_text, words, lang_code)
+        if split_segs:
+            return split_segs
+        if tighten_to_words:
+            seg_start = min(seg_end, max(seg_start, words[0]["start"]))
+            seg_end = max(seg_start, min(seg_end, words[-1]["end"]))
+    return [
+        {
+            "start": round(seg_start, 4),
+            "end": round(seg_end, 4),
+            "text": seg_text,
+            "words": words,
+        }
+    ]
+
+
 def normalize_source_results_to_transcript(
     results: Sequence[SourceResult],
     *,
@@ -464,43 +499,26 @@ def normalize_source_results_to_transcript(
                     continue
                 seg_start = max(0.0, _finite_time(seg.start, "segment.start"))
                 seg_end = max(seg_start, _finite_time(seg.end, "segment.end"))
-                words = _sanitize_words(seg.words, seg_start=seg_start, seg_end=seg_end)
-                if words and not _words_cover_text(seg_text, words):
-                    words = []
-                split_segs = split_window_into_sentence_segments(seg_text, words, lang_code) if words else []
-                if split_segs:
-                    segments.extend(split_segs)
-                else:
-                    segments.append(
-                        {
-                            "start": round(seg_start, 4),
-                            "end": round(seg_end, 4),
-                            "text": seg_text,
-                            "words": words,
-                        }
+                segments.extend(
+                    _emit_normalized_segments(
+                        seg_text,
+                        seg.words,
+                        seg_start=seg_start,
+                        seg_end=seg_end,
+                        lang_code=lang_code,
                     )
-        else:
-            seg_text = item.text.strip()
-            words = _sanitize_words(item.native_words, seg_start=win_start, seg_end=win_end)
-            if words and not _words_cover_text(seg_text, words):
-                words = []
-            split_segs = split_window_into_sentence_segments(seg_text, words, lang_code) if words else []
-            if split_segs:
-                segments.extend(split_segs)
-            else:
-                if words:
-                    seg_start = min(win_end, max(win_start, words[0]["start"]))
-                    seg_end = max(seg_start, min(win_end, words[-1]["end"]))
-                else:
-                    seg_start, seg_end = win_start, win_end
-                segments.append(
-                    {
-                        "start": round(seg_start, 4),
-                        "end": round(seg_end, 4),
-                        "text": seg_text,
-                        "words": words,
-                    }
                 )
+        else:
+            segments.extend(
+                _emit_normalized_segments(
+                    item.text.strip(),
+                    item.native_words,
+                    seg_start=win_start,
+                    seg_end=win_end,
+                    lang_code=lang_code,
+                    tighten_to_words=True,
+                )
+            )
 
     segments.sort(key=lambda seg: (seg["start"], seg["end"]))
 

@@ -274,6 +274,41 @@ class PythonCliTests(unittest.TestCase):
             self.assertEqual(cli.main(["init", "--directory", str(root)]), 0)
             self.assertEqual((root / ".env").read_text(encoding="utf-8"), "PROOFREAD=1\n")
 
+    def test_env_quote_stripping_is_consistent_across_config_batch_and_translate(self):
+        import batch_runtime
+        import translate_srt
+        from subtitle_translation.config import ProjectConfig
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / ".env").write_text(
+                'ASR_PROVIDER="parakeet"\n'
+                "MFA_ENABLED='1'\n"
+                'NOTE="it\'s \'fine\'"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {}, clear=True):
+                cfg = ProjectConfig.load(root)
+                batch_env = batch_runtime.load_project_environment(root, environ={})
+                translate_env = translate_srt.load_env(str(root))
+            for mapping in (cfg.values, batch_env, translate_env):
+                self.assertEqual(mapping["ASR_PROVIDER"], "parakeet")
+                self.assertEqual(mapping["MFA_ENABLED"], "1")
+                self.assertEqual(mapping["NOTE"], "it's 'fine'")
+
+    def test_resolve_tool_expands_user_home_before_file_check(self):
+        from subtitle_translation.config import ProjectConfig
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = pathlib.Path(directory)
+            tool = home / "bin" / "my-ffmpeg"
+            tool.parent.mkdir(parents=True, exist_ok=True)
+            tool.write_text("stub", encoding="utf-8")
+            cfg = ProjectConfig(home, {"FFMPEG_PATH": "~/bin/my-ffmpeg"})
+            with mock.patch.dict("os.environ", {"HOME": str(home), "USERPROFILE": str(home)}, clear=False):
+                resolved = cfg.resolve_tool("FFMPEG_PATH", "ffmpeg")
+            self.assertEqual(resolved, str(tool.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,11 +16,6 @@ import traceback
 from typing import Any
 
 
-def _emit(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-
-
 def _default_parakeet_model_dir(model_name: str, quantization: str | None) -> str:
     import platform
     import re

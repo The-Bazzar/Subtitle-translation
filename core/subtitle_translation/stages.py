@@ -260,6 +260,122 @@ def _whisperx_path(config: ProjectConfig) -> str | None:
     return shutil.which("whisperx")
 
 
+def _resolve_video_language(video_path: Path, config: ProjectConfig) -> str:
+    configured = config.get("SOURCE_LANG", "").strip()
+    if configured:
+        return configured
+    info_path = video_path.with_suffix(".info.json")
+    if info_path.is_file():
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            info = None
+        raw_lang = info.get("language") if isinstance(info, dict) else None
+        if isinstance(raw_lang, str) and raw_lang.strip():
+            return raw_lang.strip().replace("_", "-").split("-")[0].lower()
+    return "en"
+
+
+def _unlink_quietly(path: Path) -> None:
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        # A locked temporary WAV must not mask a completed transcription result.
+        pass
+
+
+def _run_provider_asr(
+    wav_path: Path,
+    json_path: Path,
+    asr_settings: AsrSettings,
+    language: str,
+) -> StageResult:
+    try:
+        log("INFO", f"asr: provider={asr_settings.provider} backend={asr_settings.backend_name} model={asr_settings.model}")
+        transcript = transcribe_wav_with_provider(str(wav_path), asr_settings, source_language=language)
+        atomic_write_json(json_path, transcript)
+    except Exception as error:
+        return StageResult.fail(1, f"{asr_settings.provider} transcription failed: {error}")
+    finally:
+        _unlink_quietly(wav_path)
+    if not json_path.is_file():
+        return StageResult.fail(1, f"{asr_settings.provider} did not create {json_path}")
+    return StageResult.ok(json=str(json_path.resolve()))
+
+
+def _run_whisperx_cli(
+    whisperx: str,
+    wav_path: Path,
+    video_path: Path,
+    json_path: Path,
+    config: ProjectConfig,
+    *,
+    language: str,
+    model: str,
+    align_model: str,
+    device: str,
+    overwrite: bool,
+) -> StageResult:
+    resolved_model = model or config.get("ASR_MODEL", "").strip() or config.get("WHISPER_MODEL", "large-v3-turbo")
+    resolved_align = align_model or config.get("WHISPER_ALIGN_MODEL", "")
+    resolved_device = device or config.get("ASR_DEVICE", "").strip() or config.get("WHISPER_DEVICE", "").strip()
+    if not resolved_device:
+        torch_backend = config.get("TORCH_BACKEND", "auto").strip().lower()
+        if torch_backend == "cpu":
+            resolved_device = "cpu"
+        elif torch_backend == "cuda128":
+            resolved_device = "cuda"
+        else:
+            resolved_device = "cuda" if _has_nvidia() else "cpu"
+    compute_type = "float16" if resolved_device.lower().startswith("cuda") else "float32"
+    env = child_environment(config.values)
+    env["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
+    token = config.get("HF_TOKEN", "") or config.get("HUGGING_FACE_HUB_TOKEN", "")
+    if token:
+        env["HF_TOKEN"] = token
+        env["HUGGING_FACE_HUB_TOKEN"] = token
+    staging_dir = video_path.parent / f".whisperx.{uuid.uuid4().hex}" if overwrite else None
+    output_dir = staging_dir if staging_dir is not None else video_path.parent
+    if staging_dir is not None:
+        staging_dir.mkdir(parents=True, exist_ok=True)
+    command = [
+        whisperx,
+        str(wav_path),
+        "--model",
+        resolved_model,
+        "--language",
+        language,
+        "--output_dir",
+        str(output_dir),
+        "--output_format",
+        "json",
+        "--device",
+        resolved_device,
+        "--batch_size",
+        "8",
+        "--compute_type",
+        compute_type,
+    ]
+    if resolved_align:
+        command += ["--align_model", resolved_align]
+    try:
+        result = run_command(command, cwd=video_path.parent, env=env, label="whisperx")
+        failed = _run_failed(result, "whisperx")
+        if failed:
+            return failed
+        produced_json = output_dir / json_path.name
+        if not produced_json.is_file():
+            return StageResult.fail(1, f"WhisperX did not create {json_path}")
+        if staging_dir is not None:
+            produced_json.replace(json_path)
+        return StageResult.ok(json=str(json_path.resolve()))
+    finally:
+        _unlink_quietly(wav_path)
+        if staging_dir is not None:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 @logged_stage("whisper")
 def transcribe_video(
     video: str | Path,
@@ -283,6 +399,8 @@ def transcribe_video(
     ffmpeg = config.resolve_tool("FFMPEG_PATH", "ffmpeg")
     if not ffmpeg:
         return StageResult.fail(127, "ffmpeg command not found")
+    asr_settings: AsrSettings | None = None
+    whisperx: str | None = None
     if provider != "whisperx":
         try:
             asr_settings = AsrSettings.from_environment(
@@ -299,107 +417,44 @@ def transcribe_video(
         whisperx = _whisperx_path(config)
         if not whisperx:
             return StageResult.fail(127, "WhisperX executable not found; run setup first")
-    wav_path = video_path.with_suffix(".wav")
-    language = "en"
-    info_path = video_path.with_suffix(".info.json")
-    if info_path.is_file():
-        try:
-            language = str(
-                json.loads(info_path.read_text(encoding="utf-8")).get("language", "en")
-            ).split("-")[0].lower()
-        except (OSError, json.JSONDecodeError):
-            language = "en"
-    language = config.get("SOURCE_LANG", "").strip() or language
-    ffmpeg_result = run_command(
-        [ffmpeg, "-i", str(video_path), "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(wav_path), "-y", "-loglevel", "error"],
-        cwd=video_path.parent,
-        label="ffmpeg audio",
-    )
-    failed = _run_failed(ffmpeg_result, "audio extraction")
-    if failed:
-        return failed
-    if provider != "whisperx":
-        try:
-            log("INFO", f"asr: provider={asr_settings.provider} backend={asr_settings.backend_name} model={asr_settings.model}")
-            transcript = transcribe_wav_with_provider(
-                str(wav_path),
-                asr_settings,
-                source_language=language,
-            )
-            atomic_write_json(json_path, transcript)
-        except Exception as error:
-            return StageResult.fail(1, f"{asr_settings.provider} transcription failed: {error}")
-        finally:
-            try:
-                if wav_path.exists():
-                    wav_path.unlink()
-            except OSError:
-                pass
-        if not json_path.is_file():
-            return StageResult.fail(1, f"{asr_settings.provider} did not create {json_path}")
-        return StageResult.ok(json=str(json_path.resolve()))
-    model = model or config.get("ASR_MODEL", "").strip() or config.get("WHISPER_MODEL", "large-v3-turbo")
-    align_model = align_model or config.get("WHISPER_ALIGN_MODEL", "")
-    device = device or config.get("ASR_DEVICE", "").strip() or config.get("WHISPER_DEVICE", "").strip()
-    if not device:
-        torch_backend = config.get("TORCH_BACKEND", "auto").strip().lower()
-        if torch_backend == "cpu":
-            device = "cpu"
-        elif torch_backend == "cuda128":
-            device = "cuda"
-        else:
-            device = "cuda" if _has_nvidia() else "cpu"
-    compute_type = "float16" if device == "cuda" else "float32"
-    env = child_environment(config.values)
-    env["TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"] = "1"
-    token = config.get("HF_TOKEN", "") or config.get("HUGGING_FACE_HUB_TOKEN", "")
-    if token:
-        env["HF_TOKEN"] = token
-        env["HUGGING_FACE_HUB_TOKEN"] = token
-    staging_dir = video_path.parent / f".whisperx.{uuid.uuid4().hex}" if overwrite else None
-    output_dir = staging_dir if staging_dir is not None else video_path.parent
-    if staging_dir is not None:
-        staging_dir.mkdir(parents=True, exist_ok=True)
-    command = [
-        whisperx,
-        str(wav_path),
-        "--model",
-        model,
-        "--language",
-        language,
-        "--output_dir",
-        str(output_dir),
-        "--output_format",
-        "json",
-        "--device",
-        device,
-        "--batch_size",
-        "8",
-        "--compute_type",
-        compute_type,
-    ]
-    if align_model:
-        command += ["--align_model", align_model]
+
+    language = _resolve_video_language(video_path, config)
+    temp_wav_dir: Path | None = None
+    if video_path.suffix.lower() == ".wav":
+        # Never overwrite or delete a user-supplied .wav input; keep the same stem for WhisperX CLI.
+        temp_wav_dir = video_path.parent / f".asr-wav.{uuid.uuid4().hex}"
+        temp_wav_dir.mkdir(parents=True, exist_ok=True)
+        wav_path = temp_wav_dir / video_path.name
+    else:
+        wav_path = video_path.with_suffix(".wav")
     try:
-        result = run_command(command, cwd=video_path.parent, env=env, label="whisperx")
-        try:
-            if wav_path.exists():
-                wav_path.unlink()
-        except OSError:
-            # A locked temporary WAV must not replace the WhisperX result.
-            pass
-        failed = _run_failed(result, "whisperx")
+        ffmpeg_result = run_command(
+            [ffmpeg, "-i", str(video_path), "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(wav_path), "-y", "-loglevel", "error"],
+            cwd=video_path.parent,
+            label="ffmpeg audio",
+        )
+        failed = _run_failed(ffmpeg_result, "audio extraction")
         if failed:
+            _unlink_quietly(wav_path)
             return failed
-        produced_json = output_dir / json_path.name
-        if not produced_json.is_file():
-            return StageResult.fail(1, f"WhisperX did not create {json_path}")
-        if staging_dir is not None:
-            produced_json.replace(json_path)
-        return StageResult.ok(json=str(json_path.resolve()))
+        if asr_settings is not None:
+            return _run_provider_asr(wav_path, json_path, asr_settings, language)
+        assert whisperx is not None
+        return _run_whisperx_cli(
+            whisperx,
+            wav_path,
+            video_path,
+            json_path,
+            config,
+            language=language,
+            model=model,
+            align_model=align_model,
+            device=device,
+            overwrite=overwrite,
+        )
     finally:
-        if staging_dir is not None:
-            shutil.rmtree(staging_dir, ignore_errors=True)
+        if temp_wav_dir is not None:
+            shutil.rmtree(temp_wav_dir, ignore_errors=True)
 
 
 def _parser_with_project(description: str, command: str) -> argparse.ArgumentParser:

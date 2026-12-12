@@ -842,6 +842,185 @@ class PipelineStagesAndBatchIntegrationTests(unittest.TestCase):
             self.assertEqual(cli.main(["setup-asr", "parakeet"]), 0)
         setup_main.assert_called_once_with(["parakeet"])
 
+    def test_sanitize_endpoint_preserves_ipv6_brackets(self):
+        self.assertEqual(
+            sanitize_endpoint_for_identity("http://[::1]:8000/v1/?api_key=secret"),
+            "http://[::1]:8000/v1",
+        )
+        self.assertEqual(
+            sanitize_endpoint_for_identity("https://[2001:db8::1]/audio/transcriptions/"),
+            "https://[2001:db8::1]/audio/transcriptions",
+        )
+
+    def test_crop_wav_window_rejects_partially_truncated_wav(self):
+        with tempfile.TemporaryDirectory() as directory:
+            wav_path = _write_pcm16_wav(Path(directory) / "sample.wav", duration_seconds=2.0)
+            raw = wav_path.read_bytes()
+            # Keep RIFF header claiming 2s (64000 bytes of PCM) but truncate the PCM payload.
+            wav_path.write_bytes(raw[: 44 + 1000])
+            with self.assertRaisesRegex(ValueError, "truncated WAV"):
+                crop_wav_window(wav_path, Path(directory) / "clip.wav", 0, 16000)
+
+    def test_sanitize_words_handles_consecutive_and_trailing_zero_duration_words(self):
+        from subtitle_translation.asr import WordTiming
+        from subtitle_translation.asr.normalize import _sanitize_words
+
+        words = [
+            WordTiming("a", 1.0, 1.0),
+            WordTiming("b", 1.0, 1.0),
+            WordTiming("c", 1.5, 1.5),
+        ]
+        sanitized = _sanitize_words(words, seg_start=1.0, seg_end=1.5)
+        self.assertEqual(len(sanitized), 3)
+        for prev, curr in zip(sanitized, sanitized[1:]):
+            self.assertLessEqual(prev["start"], prev["end"])
+            self.assertLessEqual(prev["end"], curr["start"])
+        self.assertLessEqual(sanitized[-1]["start"], sanitized[-1]["end"])
+        self.assertLessEqual(sanitized[-1]["end"], 1.5)
+        # Last word at seg_end nudged start backward by 1ms since room existed.
+        self.assertLess(sanitized[-1]["start"], sanitized[-1]["end"])
+
+    def test_parakeet_parser_rejects_mismatched_tokens_without_timestamps_and_bad_end_timestamps(self):
+        from subtitle_translation.asr import DEFAULT_PARAKEET_MODEL
+        from subtitle_translation.asr.backends.parakeet import parse_onnx_asr_window_payload
+
+        win = AudioWindow("win_0001", 0, 16000, 16000)
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            parse_onnx_asr_window_payload(
+                {"text": "hello", "tokens": ["▁hello"], "timestamps": []},
+                win,
+                model=DEFAULT_PARAKEET_MODEL,
+                requested_language="en",
+            )
+        with self.assertRaisesRegex(TypeError, "end_timestamps"):
+            parse_onnx_asr_window_payload(
+                {"text": "hello", "tokens": ["▁hello"], "timestamps": [0.1], "end_timestamps": 0},
+                win,
+                model=DEFAULT_PARAKEET_MODEL,
+                requested_language="en",
+            )
+
+    def test_qwen_transcribe_ignores_unrecognized_native_language_before_valid_window(self):
+        from subtitle_translation.asr import DEFAULT_QWEN_ASR_MODEL
+        from subtitle_translation.asr.backends.qwen_asr import QwenAsrBackend
+
+        with tempfile.TemporaryDirectory() as directory:
+            wav_path = _write_pcm16_wav(Path(directory) / "multi.wav", duration_seconds=4.0)
+            settings = AsrSettings(
+                provider="qwen_asr",
+                model=DEFAULT_QWEN_ASR_MODEL,
+                device="cpu",
+                qwen_base_url="http://127.0.0.1:8000/v1",
+            )
+            backend = QwenAsrBackend(settings)
+            windows = [
+                AudioWindow("win_0001", 0, 32000, 16000),
+                AudioWindow("win_0002", 32000, 64000, 16000),
+            ]
+            payloads = iter(
+                [
+                    {"text": "first part", "language": "English, Japanese"},
+                    {"text": "second part", "language": "Japanese"},
+                ]
+            )
+            with mock.patch("subtitle_translation.asr.backends.plan_audio_windows", return_value=windows), \
+                 mock.patch(
+                     "subtitle_translation.asr.backends.qwen_asr._post_audio_transcription",
+                     side_effect=lambda *args, **kwargs: next(payloads),
+                 ):
+                transcript = backend.transcribe(str(wav_path), "")
+            self.assertEqual(transcript["language"], "ja")
+
+    def test_qwen_http_post_wraps_invalid_json_in_runtime_error(self):
+        from subtitle_translation.asr import DEFAULT_QWEN_ASR_MODEL
+        from subtitle_translation.asr.backends.qwen_asr import _post_audio_transcription
+
+        class _FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return b"<html>502 Bad Gateway</html>"
+
+        with tempfile.TemporaryDirectory() as directory:
+            wav_path = _write_pcm16_wav(Path(directory) / "clip.wav", duration_seconds=0.5)
+            with mock.patch("urllib.request.urlopen", return_value=_FakeResponse()):
+                with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+                    _post_audio_transcription(
+                        "http://127.0.0.1:8000/v1/audio/transcriptions",
+                        wav_path=wav_path,
+                        model=DEFAULT_QWEN_ASR_MODEL,
+                        language="en",
+                        api_key="",
+                        timeout=10.0,
+                    )
+
+    def test_subprocess_asr_client_wraps_broken_pipe_and_invalid_json(self):
+        import io
+        from subtitle_translation.asr.backends import SubprocessAsrClient
+
+        class _BrokenPipeStream:
+            def write(self, _data):
+                raise BrokenPipeError("broken pipe")
+
+            def flush(self):
+                pass
+
+        class _FakeProc:
+            def __init__(self, stdin, stdout, code=1):
+                self.stdin = stdin
+                self.stdout = stdout
+                self._code = code
+
+            def poll(self):
+                return self._code
+
+        client = SubprocessAsrClient(("python",))
+        client._process = _FakeProc(_BrokenPipeStream(), io.StringIO(""))
+        with self.assertRaisesRegex(RuntimeError, "communication failed"):
+            client.request({"op": "load"})
+
+        client._process = _FakeProc(io.StringIO(), io.StringIO("not-json\n"), code=2)
+        with self.assertRaisesRegex(RuntimeError, "invalid JSON"):
+            client.request({"op": "load"})
+
+    def test_transcribe_video_handles_null_info_language_and_preserves_wav_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wav_input = _write_pcm16_wav(root / "voice.wav", duration_seconds=1.0)
+            original_bytes = wav_input.read_bytes()
+            (root / "voice.info.json").write_text(json.dumps({"language": None}), encoding="utf-8")
+            config = ProjectConfig(root, {"ASR_PROVIDER": "parakeet", "ASR_DEVICE": "cpu"})
+            captured: dict[str, object] = {}
+
+            def fake_ffmpeg(args, **_kwargs):
+                # Output WAV must NOT overwrite the user's input .wav
+                out_wav = Path(args[args.index("-ac") + 2])
+                self.assertNotEqual(out_wav.resolve(), wav_input.resolve())
+                self.assertEqual(out_wav.stem, wav_input.stem)
+                out_wav.write_bytes(original_bytes)
+                return stages.CommandResult(tuple(args), 0)
+
+            def fake_transcribe(wav_path_arg, _settings, *, source_language=""):
+                captured["language"] = source_language
+                captured["wav_path"] = Path(wav_path_arg)
+                return {"language": source_language, "segments": []}
+
+            with mock.patch.object(ProjectConfig, "resolve_tool", return_value="ffmpeg"), \
+                 mock.patch("subtitle_translation.stages.preflight_asr"), \
+                 mock.patch("subtitle_translation.stages.run_command", side_effect=fake_ffmpeg), \
+                 mock.patch("subtitle_translation.stages.transcribe_wav_with_provider", side_effect=fake_transcribe):
+                result = stages.transcribe_video(wav_input, config, overwrite=True)
+
+            self.assertTrue(result.success, result.diagnostics)
+            self.assertEqual(captured["language"], "en")
+            self.assertTrue(wav_input.is_file())
+            self.assertEqual(wav_input.read_bytes(), original_bytes)
+            self.assertFalse(captured["wav_path"].parent.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

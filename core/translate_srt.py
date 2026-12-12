@@ -1709,18 +1709,12 @@ def _load_provider_snapshot(config_path, signature):
 
 
 def load_env(script_dir: str) -> dict[str, str]:
+    from subtitle_translation.config import read_env_file
+
     env = dict(os.environ)
-    env_path = os.path.join(script_dir, ".env")
-    if os.path.isfile(env_path):
-        with open(env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key, val = key.strip(), val.strip()
-                if key and key not in env:
-                    env[key] = val
+    for key, val in read_env_file(Path(script_dir) / ".env").items():
+        if key not in env:
+            env[key] = val
     return env
 
 
