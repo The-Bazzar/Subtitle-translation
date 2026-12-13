@@ -21,7 +21,7 @@
 
 ### 3.1 职责边界
 
-- **Harness 自主负责**：通读完整听录稿、联网查证背景/专有名词/ASR 错词、撰写 `glossary.md`、产出 `source_review` 局部编辑建议、自主规划分片/子代理完成整句翻译与字幕断句、顺手翻译标题/简介/标签/章节、并根据校验报错自修至通过。
+- **Harness 自主负责**：通读完整听录稿、联网查证背景/专有名词/ASR 错词、撰写 `glossary.md`、产出 `source_review` 局部编辑建议、自主规划分片/子代理（必须透传 `input/prompts/*` 与 `out/glossary.md`）按目标语自然语序完成整句翻译与字幕断句、在终审前依据 `input/prompts/proofread_prompt.md` 执行 Phase 2.5 纯译文通读润色（冻结 `source_parts` 不改源文）、顺手翻译标题/简介/标签/章节、并根据校验报错自修至通过。
 - **本地 Python 确定性负责**：原始 WhisperX JSON 与原片 `ffprobe` 章节读取、只读任务沙盒构建、`source_review` 局部词改校验（英文 `readability <= 2` / `context <= 4` / 禁移词）、`pySBD` 确定性分句与 `source_map` 溯源、冻结句段分片、`source_ranges` 原文连续覆盖校验、稳定 24 位事件 ID 生成、`pending` 检查点写入、以及下游 `windowed_mfa.finish_timing()` -> 只读场景检测 -> 可选纯译文校对 -> ASS/SRT 导出 -> burn。
 
 ### 3.2 隔离沙盒目录协议
@@ -38,7 +38,8 @@
 │   └── prompts/                   # 原样只读拷贝外置 *_prompt.md（遵守 D11）
 │       ├── glossary_prompt.md
 │       ├── translate_prompt.md
-│       └── split_prompt.md
+│       ├── split_prompt.md
+│       └── proofread_prompt.md
 ├── work/                          # 仅由本地 commit-review 写入
 │   ├── review_state.json          # 规范化 source_review 载荷
 │   └── sentences_part_001.json    # 本地 pySBD 确定性冻结待译分片

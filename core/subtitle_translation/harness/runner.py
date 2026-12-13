@@ -57,11 +57,31 @@ def preflight_harness(config: ProjectConfig) -> HarnessRuntimeInfo:
     return adapter.preflight(config)
 
 
-def _initial_prompt(job_dir: Path) -> str:
+def _initial_prompt(
+    job_dir: Path,
+    *,
+    split_enabled: bool = True,
+    has_proofread_prompt: bool = True,
+) -> str:
+    prompt_names = ["translate_prompt.md"]
+    if split_enabled:
+        prompt_names.append("split_prompt.md")
+    if has_proofread_prompt:
+        prompt_names.append("proofread_prompt.md")
+    if len(prompt_names) == 1:
+        prompt_files = prompt_names[0]
+    elif len(prompt_names) == 2:
+        prompt_files = f"{prompt_names[0]} and {prompt_names[1]}"
+    else:
+        prompt_files = ", ".join(prompt_names[:-1]) + f", and {prompt_names[-1]}"
     return (
         f"Read TASK.md in the current workspace ({job_dir.name}) and complete the entire subtitle translation "
-        "semantic workflow autonomously. Follow every rule in TASK.md and input/prompts/, run the required local "
-        "verification gates until verify-bundle returns ok:true, and then reply with a brief summary."
+        f"semantic workflow autonomously. Strictly follow every style and anti-translationese rule in TASK.md "
+        f"and input/prompts/ (including {prompt_files}, and forward them to any subagents). "
+        "Before running verify-bundle, complete the Phase 2.5 target-language read-through polish pass so "
+        "subtitles sound genuinely idiomatic with natural target-language word order (never stiff source-language "
+        "clause-order inversion). Run the required local verification gates until verify-bundle returns ok:true, "
+        "then reply with a brief summary."
     )
 
 
@@ -128,6 +148,9 @@ def run_harness_semantic_workflow(
     split_prompt = t.render_prompt_template(
         t.load_prompt("split_prompt", SPLIT_PROMPT_FALLBACK), ctx
     )
+    proofread_prompt = t.render_prompt_template(
+        t.load_prompt("proofread_prompt", t._PROOFREAD_PROMPT_FALLBACK), ctx
+    )
 
     job_dir = prepare_job_bundle(
         project_dir=Path(ctx.dir),
@@ -143,6 +166,7 @@ def run_harness_semantic_workflow(
         glossary_prompt=glossary_prompt,
         translate_prompt=translate_prompt,
         split_prompt=split_prompt,
+        proofread_prompt=proofread_prompt,
         metadata={
             "title": title,
             "url": webpage_url,
@@ -166,7 +190,11 @@ def run_harness_semantic_workflow(
 
     deadline = time.monotonic() + timeout_seconds
     conversation_id: str | None = None
-    prompt = _initial_prompt(job_dir)
+    prompt = _initial_prompt(
+        job_dir,
+        split_enabled=split_enabled,
+        has_proofread_prompt=bool(proofread_prompt.strip()),
+    )
     last_report: dict[str, Any] = {}
 
     for attempt in range(1 + MAX_REPAIR_ROUNDS):

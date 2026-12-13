@@ -266,6 +266,36 @@ class HarnessIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_harness_adapter(ProjectConfig(root, {"HARNESS_PROVIDER": "unknown-vendor"}))
 
+    def test_runner_bundles_rendered_proofread_prompt_and_forwards_polish_guidance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_path, _, _ = _make_project(root)
+            source = t.load_transcript(str(source_path))
+            ctx = t.TranscriptContext.from_json(str(source_path), "", "en", "zh")
+            adapter = _FakeRepairingAdapter()
+            config = ProjectConfig(root, {"SEMANTIC_BACKEND": "harness", "HARNESS_PROVIDER": "antigravity"})
+
+            def fake_load_prompt(name, fallback):
+                if name == "proofread_prompt":
+                    return "Polish ${SOURCE_LANG} -> ${TARGET_LANG} fluently."
+                return fallback
+
+            with patch("subtitle_translation.harness.runner.resolve_harness_adapter", return_value=adapter), \
+                 patch.object(t, "load_prompt", side_effect=fake_load_prompt):
+                outcome = run_harness_semantic_workflow(
+                    source, ctx, config, mfa_enabled=True, split_enabled=True, skip_knowledge=False
+                )
+
+            proofread_path = outcome.job_dir / "input" / "prompts" / "proofread_prompt.md"
+            self.assertTrue(proofread_path.is_file())
+            self.assertEqual(proofread_path.read_text(encoding="utf-8"), "Polish English -> Chinese fluently.")
+            manifest = json.loads((outcome.job_dir / "job_manifest.json").read_text(encoding="utf-8"))
+            self.assertIn("proofread", manifest["prompt_digests"])
+            initial_prompt = adapter.calls[0][1]
+            self.assertIn("proofread_prompt.md", initial_prompt)
+            self.assertIn("Phase 2.5", initial_prompt)
+            self.assertIn("subagents", initial_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

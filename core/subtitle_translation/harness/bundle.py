@@ -59,6 +59,7 @@ def render_task_markdown(
     skip_knowledge: bool,
     has_metadata: bool,
     unit_count: int,
+    has_proofread_prompt: bool = False,
 ) -> str:
     py_call = f'& "{python_executable}"' if sys.platform.startswith("win") else f'"{python_executable}"'
     commit_cmd = f'{py_call} -m subtitle_translation _harness-tool commit-review --job-dir "{job_dir}"'
@@ -120,6 +121,7 @@ def render_task_markdown(
 ```
 - `source_parts` MUST copy exact contiguous spans from each frozen sentence's `"source"` in order, covering every word with no edits, omissions, or word-internal splits.
 - `target_parts` MUST have the same length as `source_parts`, contain non-empty natural subtitles, and follow `input/prompts/split_prompt.md`.
+- **Natural Target-Language Flow (Anti-Translationese)**: Draft the whole-sentence `{target_lang_code}` translation in natural, idiomatic {target_lang_name} syntax first before aligning `target_parts`. NEVER force stiff {source_lang_name} clause-order inversion or literal word-for-word mirroring into `target_parts` just to align mechanically with `source_parts`. Express each split cue in natural, flowing {target_lang_name} speech matching the speaker's information progression; if splitting a short or tightly inverted clause would break natural {target_lang_name} word order, keep that clause unified as a single element in `source_parts` and `target_parts`.
 - Short complete sentences may stay a single element in `source_parts` and `target_parts`."""
     else:
         subtitle_item_schema = f"""```json
@@ -131,7 +133,8 @@ def render_task_markdown(
     }}
   ]
 }}
-```"""
+```
+- Write natural, idiomatic {target_lang_name} following `input/prompts/translate_prompt.md` rather than stiff literal translationese."""
 
     metadata_section = (
         f"""4. Translate `input/metadata.json` into `out/metadata.json` using the same glossary and tone:
@@ -155,6 +158,57 @@ def render_task_markdown(
         else "Downstream local ASR word timing projection will assign timestamps after you finish — never generate timestamps."
     )
 
+    subagent_prompts = ["`input/prompts/translate_prompt.md`"]
+    if split_enabled:
+        subagent_prompts.append("`input/prompts/split_prompt.md`")
+    if has_proofread_prompt:
+        subagent_prompts.append("`input/prompts/proofread_prompt.md`")
+    if len(subagent_prompts) == 1:
+        subagent_prompt_list = subagent_prompts[0]
+    elif len(subagent_prompts) == 2:
+        subagent_prompt_list = f"{subagent_prompts[0]} and {subagent_prompts[1]}"
+    else:
+        subagent_prompt_list = ", ".join(subagent_prompts[:-1]) + f", and {subagent_prompts[-1]}"
+    glossary_clause = (
+        " (and `out/glossary.md` if present)"
+        if skip_knowledge
+        else " together with `out/glossary.md`"
+    )
+
+    phase_two_prompts = (
+        "`input/prompts/translate_prompt.md` and `input/prompts/split_prompt.md`"
+        if split_enabled
+        else "`input/prompts/translate_prompt.md`"
+    )
+
+    target_read_fields = (
+        f"`target_parts` (and `{target_lang_code}`)"
+        if split_enabled
+        else f"`{target_lang_code}`"
+    )
+    target_only_rule = (
+        f"Never modify `source_parts`, never add, remove, or reorder items, keep `len(target_parts) == len(source_parts)`, "
+        f"and keep `{target_lang_code}` consistent with the polished `target_parts`."
+        if split_enabled
+        else "Never add, remove, or reorder items."
+    )
+    if has_proofread_prompt:
+        polish_prompts = (
+            "`input/prompts/translate_prompt.md`, `input/prompts/split_prompt.md`, `input/prompts/proofread_prompt.md`"
+            if split_enabled
+            else "`input/prompts/translate_prompt.md`, `input/prompts/proofread_prompt.md`"
+        )
+        phase_polish = f"""## Phase 2.5: Standalone Target-Language Read-Through & Polish (Required)
+Before running `verify-bundle`, read `input/prompts/proofread_prompt.md` and perform a dedicated **target-language-only read-through** of every `out/subtitles_part_*.json`:
+1. Read {target_read_fields} sequentially as a native {target_lang_name} viewer without relying on {source_lang_name} syntax.
+2. Rewrite any line that sounds stiff, inverted, overly literal, or inconsistent in tone, pacing, or punctuation with {polish_prompts}, and `out/glossary.md` (if present), while preserving exact factual meaning, glossary terms, and reveal timing.
+3. **Target-Language-Only Stage Contract**: Source text was already frozen in Phase 1 — ignore any legacy source-text editing instructions in `input/prompts/proofread_prompt.md`. {target_only_rule}
+"""
+    else:
+        phase_polish = f"""## Phase 2.5: Standalone Target-Language Read-Through & Polish (Required)
+Before running `verify-bundle`, read {target_read_fields} in every `out/subtitles_part_*.json` sequentially in pure {target_lang_name} without relying on {source_lang_name} syntax, and rewrite any stiff, inverted, or overly literal lines while preserving factual accuracy and glossary consistency. {target_only_rule}
+"""
+
     return f"""# Subtitle Translation Semantic Job ({source_lang_name} [{source_lang_code}] -> {target_lang_name} [{target_lang_code}])
 
 You are responsible for the complete semantic translation workflow inside this isolated job workspace.
@@ -164,16 +218,20 @@ You are responsible for the complete semantic translation workflow inside this i
 - `input/` is read-only. Never modify anything in `input/` or `work/`.
 - Write your deliverables ONLY inside `out/`.
 - Perform natural language translation and subtitle splitting semantically yourself (you may organize work across files or subagents as you see fit, but NEVER write mechanical regex/script translators or naive comma-splitting scripts to substitute for semantic translation/splitting).
+- **Subagent Prompt Forwarding Rule**: If you delegate any `work/sentences_part_*.json` to subagents, EVERY subagent MUST read {subagent_prompt_list}{glossary_clause} before writing a single line — never delegate translation, splitting, or polishing without forwarding the full prompt rules.
 - Preserve full terminology consistency with `out/glossary.md` across every part and metadata.
 
 {phase_one}
 ## Phase 2: Translation, Subtitle Splitting, and Metadata
-1. Read `input/prompts/translate_prompt.md` and `input/prompts/split_prompt.md` (and `out/glossary.md` if present).
+1. Read {phase_two_prompts} (and `out/glossary.md` if present). Treat the prompt files under `input/prompts/` as the single source of truth for style, tone, register, and punctuation.
 2. Read every frozen sentence file `work/sentences_part_001.json`, `work/sentences_part_002.json`, ...
 3. For each `work/sentences_part_NNN.json`, write the matching `out/subtitles_part_NNN.json`:
 {subtitle_item_schema}
 {metadata_section}
-5. Run the final verification gate command:
+
+{phase_polish}
+## Phase 3: Final Verification Gate
+Run the final verification gate command:
    ```
    {verify_cmd}
    ```
@@ -204,6 +262,7 @@ def prepare_job_bundle(
     existing_glossary_path: Path | None = None,
     reuse_glossary: bool = False,
     python_executable: str | None = None,
+    proofread_prompt: str = "",
 ) -> Path:
     """Create an isolated harness job workspace under .asr_work/harness_jobs/."""
     validate_units(source_units)
@@ -215,19 +274,21 @@ def prepare_job_bundle(
     if has_metadata is None:
         has_metadata = bool(str(metadata.get("description", "")).strip() or chapters)
 
-    identity = json_sha256(
-        {
-            "schema": BUNDLE_SCHEMA,
-            "source_json_sha256": source_sha256,
-            "languages": [source_lang_code, target_lang_code],
-            "mfa_enabled": mfa_enabled,
-            "split_enabled": split_enabled,
-            "skip_knowledge": skip_knowledge,
-            "glossary_prompt_sha256": text_sha256(glossary_prompt),
-            "translate_prompt_sha256": text_sha256(translate_prompt),
-            "split_prompt_sha256": text_sha256(split_prompt),
-        }
-    )
+    has_proofread_prompt = bool(proofread_prompt.strip())
+    identity_payload: dict[str, Any] = {
+        "schema": BUNDLE_SCHEMA,
+        "source_json_sha256": source_sha256,
+        "languages": [source_lang_code, target_lang_code],
+        "mfa_enabled": mfa_enabled,
+        "split_enabled": split_enabled,
+        "skip_knowledge": skip_knowledge,
+        "glossary_prompt_sha256": text_sha256(glossary_prompt),
+        "translate_prompt_sha256": text_sha256(translate_prompt),
+        "split_prompt_sha256": text_sha256(split_prompt),
+    }
+    if has_proofread_prompt:
+        identity_payload["proofread_prompt_sha256"] = text_sha256(proofread_prompt)
+    identity = json_sha256(identity_payload)
     job_dir = (project_dir / ".asr_work" / "harness_jobs" / identity / uuid.uuid4().hex).resolve()
     input_dir = job_dir / "input"
     prompts_dir = input_dir / "prompts"
@@ -257,6 +318,8 @@ def prepare_job_bundle(
     atomic_write_text(prompts_dir / "glossary_prompt.md", glossary_prompt)
     atomic_write_text(prompts_dir / "translate_prompt.md", translate_prompt)
     atomic_write_text(prompts_dir / "split_prompt.md", split_prompt)
+    if has_proofread_prompt:
+        atomic_write_text(prompts_dir / "proofread_prompt.md", proofread_prompt)
 
     if reuse_glossary and existing_glossary_path and existing_glossary_path.is_file():
         shutil.copyfile(existing_glossary_path, out_dir / "glossary.md")
@@ -288,6 +351,7 @@ def prepare_job_bundle(
             "glossary": text_sha256(glossary_prompt),
             "translate": text_sha256(translate_prompt),
             "split": text_sha256(split_prompt),
+            **({"proofread": text_sha256(proofread_prompt)} if has_proofread_prompt else {}),
         },
     }
     atomic_write_json(job_dir / JOB_MANIFEST_NAME, manifest)
@@ -304,6 +368,7 @@ def prepare_job_bundle(
         skip_knowledge=skip_knowledge,
         has_metadata=has_metadata,
         unit_count=len(source_units),
+        has_proofread_prompt=has_proofread_prompt,
     )
     atomic_write_text(job_dir / "TASK.md", task_md)
     return job_dir
