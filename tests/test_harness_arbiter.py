@@ -60,7 +60,19 @@ def _write_sample_whisper_json(directory: Path) -> Path:
 
 
 class HarnessArbiterTests(unittest.TestCase):
-    def _create_bundle(self, directory: Path, *, mfa_enabled: bool = True, split_enabled: bool = True, part_size: int = 1):
+    def _create_bundle(
+        self,
+        directory: Path,
+        *,
+        mfa_enabled: bool = True,
+        split_enabled: bool = True,
+        part_size: int = 1,
+        proofread_prompt: str = "",
+        source_lang_code: str = "en",
+        target_lang_code: str = "zh",
+        source_lang_name: str = "English",
+        target_lang_name: str = "Chinese",
+    ):
         source_path = _write_sample_whisper_json(directory)
         source = t.load_transcript(str(source_path))
         units = [
@@ -72,16 +84,17 @@ class HarnessArbiterTests(unittest.TestCase):
             project_dir=directory,
             source_json_path=source_path,
             source_units=units,
-            source_lang_code="en",
-            target_lang_code="zh",
-            source_lang_name="English",
-            target_lang_name="Chinese",
+            source_lang_code=source_lang_code,
+            target_lang_code=target_lang_code,
+            source_lang_name=source_lang_name,
+            target_lang_name=target_lang_name,
             mfa_enabled=mfa_enabled,
             split_enabled=split_enabled,
             skip_knowledge=False,
             glossary_prompt="Build glossary.",
             translate_prompt="Translate subtitles.",
             split_prompt="Split naturally.",
+            proofread_prompt=proofread_prompt,
             metadata={"title": "PEP 8 Guide", "url": "https://example.com/v", "description": "About PEP 8", "tags": ["python"]},
             chapters=chapters,
             sentence_part_size=part_size,
@@ -296,6 +309,65 @@ class HarnessArbiterTests(unittest.TestCase):
             drift = run_verify_bundle(job_dir)
             self.assertFalse(drift["ok"])
             self.assertIn("glossary_changed_after_commit", {e["code"] for e in drift["errors"]})
+
+    def test_bundle_includes_proofread_prompt_digests_and_anti_translationese_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for sub in ("plain", "pr1", "pr2"):
+                (root / sub).mkdir()
+            _, _, _, job_plain = self._create_bundle(root / "plain", proofread_prompt="   \n")
+            _, _, _, job_pr1 = self._create_bundle(root / "pr1", proofread_prompt="Polish target phrasing v1.")
+            _, _, _, job_pr2 = self._create_bundle(root / "pr2", proofread_prompt="Polish target phrasing v2.")
+
+            # Whitespace-only proofread_prompt is omitted for backward compatibility.
+            self.assertFalse((job_plain / "input" / "prompts" / "proofread_prompt.md").exists())
+            plain_manifest = json.loads((job_plain / "job_manifest.json").read_text(encoding="utf-8"))
+            self.assertNotIn("proofread", plain_manifest["prompt_digests"])
+
+            # Non-empty proofread_prompt is written read-only, hashed into identity and manifest, and integrity-checked.
+            pr_file = job_pr1 / "input" / "prompts" / "proofread_prompt.md"
+            self.assertTrue(pr_file.is_file())
+            self.assertEqual(pr_file.read_text(encoding="utf-8"), "Polish target phrasing v1.")
+            m1 = json.loads((job_pr1 / "job_manifest.json").read_text(encoding="utf-8"))
+            m2 = json.loads((job_pr2 / "job_manifest.json").read_text(encoding="utf-8"))
+            self.assertIn("proofread", m1["prompt_digests"])
+            self.assertIn("prompts/proofread_prompt.md", m1["input_digests"])
+            self.assertNotEqual(m1["job_identity"], plain_manifest["job_identity"])
+            self.assertNotEqual(m1["job_identity"], m2["job_identity"])
+
+            task_md = (job_pr1 / "TASK.md").read_text(encoding="utf-8")
+            self.assertIn("Subagent Prompt Forwarding Rule", task_md)
+            self.assertIn("`input/prompts/proofread_prompt.md`", task_md)
+            self.assertIn("Natural Target-Language Flow (Anti-Translationese)", task_md)
+            self.assertIn("Phase 2.5: Standalone Target-Language Read-Through & Polish (Required)", task_md)
+            self.assertIn("ignore any legacy source-text editing instructions", task_md)
+            self.assertIn("Never modify `source_parts`", task_md)
+            self.assertIn("Phase 3: Final Verification Gate", task_md)
+
+            # Tampering with input/prompts/proofread_prompt.md must fail integrity check.
+            verify_input_integrity(job_pr1)
+            pr_file.write_text("tampered", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify_input_integrity(job_pr1)
+
+    def test_bundle_task_markdown_handles_no_split_and_arbitrary_language_pairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, _, _, job_dir = self._create_bundle(
+                root,
+                split_enabled=False,
+                proofread_prompt="Polish French subtitles.",
+                source_lang_code="ja",
+                target_lang_code="fr",
+                source_lang_name="Japanese",
+                target_lang_name="French",
+            )
+            task_md = (job_dir / "TASK.md").read_text(encoding="utf-8")
+            self.assertIn("`input/prompts/translate_prompt.md` and `input/prompts/proofread_prompt.md`", task_md)
+            self.assertNotIn("`input/prompts/split_prompt.md`", task_md)
+            self.assertNotIn("source_parts", task_md)
+            self.assertIn("natural, idiomatic French", task_md)
+            self.assertIn("Phase 2.5: Standalone Target-Language Read-Through & Polish (Required)", task_md)
 
 
 if __name__ == "__main__":
